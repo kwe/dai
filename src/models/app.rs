@@ -12,6 +12,7 @@ pub struct App {
     pub name: String,
     pub repo: String,
     pub sha: String,
+    pub health: Option<serde_json::Value>,
     pub snapshot: Option<serde_json::Value>,
     pub version: String,
     pub deployed_at: Timestamp,

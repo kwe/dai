@@ -1,6 +1,7 @@
 use laravel::cache;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::queue::{Queueable, job};
 use laravel::time::Timestamp;
 
 use crate::github::pipeline::{self, Pipeline};
@@ -59,6 +60,42 @@ async fn installation_repositories(installation_id: i64) -> laravel::Result<(Str
 }
 
 async fn sync_repository(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
+    cache::lock(&format!("github:repo:{}", repository.id), 5.minutes())?
+        .get(async || refresh(installation_id, token, repository).await)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Repository refresh in progress"))
+}
+
+#[derive(Queueable)]
+pub struct RefreshRepository {
+    pub github_id: i64,
+    pub installation_id: i64,
+}
+
+#[job]
+impl RefreshRepository {
+    async fn handle(self) -> laravel::Result<()> {
+        if !github::is_live() {
+            return Ok(());
+        }
+        let Some(app) = App::first_where(App::github_id.eq(self.github_id)).await? else {
+            return Ok(());
+        };
+        if app.installation_id != Some(self.installation_id) {
+            return Ok(());
+        }
+        let token = github::installation_token(self.installation_id).await?;
+        let Some(repo) = github::get::<Repository>(&token, &format!("/repos/{}", app.repo)).await? else {
+            return Ok(());
+        };
+        if repo.id == self.github_id && !repo.archived {
+            sync_repository(self.installation_id, &token, &repo).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn refresh(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
     let runs = github::recent_runs(token, &repository.full_name, None).await?;
     let app = sync_app(installation_id, token, repository, &runs).await?;
     sync_run(token, &app, &runs).await?;

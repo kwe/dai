@@ -10,6 +10,8 @@ fn live() -> Application {
     app::testing::configure()
         .with_envs([
             ("GITHUB_APP_ID", "12345"),
+            ("GITHUB_WEBHOOK_SECRET", "webhook-test"),
+            ("DAI_HEALTH_SECRET", "health-test"),
             (
                 "GITHUB_APP_PRIVATE_KEY_PATH",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/github-app.pem"),
@@ -505,6 +507,8 @@ fn half_configured() -> Application {
     app::testing::configure()
         .with_envs([
             ("GITHUB_APP_ID", "12345"),
+            ("GITHUB_WEBHOOK_SECRET", "webhook-test"),
+            ("DAI_HEALTH_SECRET", "health-test"),
             (
                 "GITHUB_APP_PRIVATE_KEY_PATH",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/github-app.pem"),
@@ -708,5 +712,60 @@ async fn failed_canary_blocks_remaining_targets_and_records_the_actor(app: Appli
         .assert_inertia()
         .equals("audit.0.repo", "kwe/dai")
         .equals("batches.0.state", "stopped");
+    Ok(())
+}
+
+fn signature(key: &str, body: &str) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+}
+
+#[laravel::test(app = live)]
+async fn verifies_and_deduplicates_deliveries(app: Application) {
+    let queue = laravel::queue::fake();
+    let payload = r#"{"repository":{"id":101,"name":"dai"},"installation":{"id":7}}"#;
+    app.post("/api/github/webhook")
+        .header("content-type", "application/json")
+        .body(payload)
+        .await
+        .assert_status(401);
+    for _ in 0..2 {
+        app.post("/api/github/webhook")
+            .header("content-type", "application/json")
+            .header("x-github-event", "workflow_run")
+            .header("x-github-delivery", "test-delivery")
+            .header("x-hub-signature-256", signature("webhook-test", payload))
+            .body(payload)
+            .await
+            .assert_ok();
+    }
+    queue.assert_pushed_times::<app::github::RefreshRepository>(1);
+}
+
+#[laravel::test(app = live)]
+async fn health_requires_its_own_secret_and_fresh_data(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    create!(App::factory().on_github(){github_id:101,repo:"kwe/dai"}).await?;
+    let now = laravel::now().timestamp().as_second();
+    for (secret, time, expected) in [
+        ("webhook-test", now, 401),
+        ("health-test", now - 600, 422),
+        ("health-test", now, 200),
+    ] {
+        let payload=json!({"repo":"kwe/dai","observed":time,"check":true,"alarms":[{"name":"cpu","state":"ALARM"}],"metrics":[{"name":"CPU","value":42.1,"unit":"Percent"}]}).to_string();
+        app.post("/api/health/readings")
+            .header("content-type", "application/json")
+            .header("x-hub-signature-256", signature(secret, &payload))
+            .body(payload)
+            .await
+            .assert_status(expected);
+    }
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.health.alarms.0.state", "ALARM");
     Ok(())
 }

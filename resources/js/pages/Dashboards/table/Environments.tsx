@@ -97,6 +97,35 @@ export function RepositoryDetail({ app, now }: { app: FleetApp; now: string }) {
             <p className="text-xs text-slate-400">
                 Last repository sync {age(data.syncedAt, now)} ago {data.requiresApproval && '· Approval required'}
             </p>
+            {app.health && (
+                <section className="rounded-md border border-slate-700 p-3">
+                    <h3 style={sectionHeading}>Deployment health</h3>
+                    <p className="my-1 text-xs text-slate-400">
+                        Observed {new Date(app.health.observed * 1000).toISOString()}
+                    </p>
+                    {Date.parse(now) / 1000 - app.health.observed > 600 ? (
+                        <p className="text-amber-300">Stale readings · health unknown</p>
+                    ) : (
+                        <>
+                            {app.health.check !== null && (
+                                <p className={app.health.check ? 'text-green-300' : 'text-red-300'}>
+                                    HTTP check · {app.health.check ? 'passed' : 'failed'}
+                                </p>
+                            )}
+                            {app.health.alarms.map((a) => (
+                                <p key={a.name} className={a.state === 'ALARM' ? 'text-red-300' : 'text-slate-200'}>
+                                    {a.name} · {a.state}
+                                </p>
+                            ))}
+                            {app.health.metrics.map((m) => (
+                                <p key={m.name}>
+                                    {m.name} · {m.value === null ? 'No data' : m.value.toFixed(2) + ' ' + m.unit}
+                                </p>
+                            ))}
+                        </>
+                    )}
+                </section>
+            )}
             {data.healthUrl && (
                 <a className="text-blue-300 underline" target="_blank" rel="noreferrer" href={data.healthUrl}>
                     Open application health check
