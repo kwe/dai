@@ -27,6 +27,12 @@ export interface Run {
 }
 
 export interface FleetApp {
+    health: {
+        observed: number;
+        check: boolean | null;
+        alarms: Array<{ name: string; state: string }>;
+        metrics: Array<{ name: string; value: number | null; unit: string }>;
+    } | null;
     snapshot: {
         production: string;
         previous: string | null;

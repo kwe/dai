@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::config::services::GitHub;
 
-pub use sync::{SYNCED_AT_KEY, fleet as sync};
+pub use sync::{RefreshRepository, SYNCED_AT_KEY, fleet as sync};
 
 const API: &str = "https://api.github.com";
 

@@ -9,6 +9,11 @@ pub struct Sentry {
 /// The GitHub App that reads repositories and starts workflows, and signs people in.
 #[derive(Clone, Section)]
 pub struct GitHub {
+    #[env("GITHUB_WEBHOOK_SECRET")]
+    pub webhook_secret: Option<String>,
+    #[env("DAI_HEALTH_SECRET")]
+    pub health_secret: Option<String>,
+
     #[env("GITHUB_APP_ID")]
     pub app_id: Option<String>,
 
