@@ -1,7 +1,8 @@
+use laravel::auth::Auth;
 use laravel::prelude::*;
 
 use crate::actions::runs::{self, RunOptions};
-use crate::models::{App, RunKind, RunTarget};
+use crate::models::{App, RunKind, RunStatus, RunTarget, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -18,10 +19,11 @@ pub struct StartRuns {
     pub requires_approval: bool,
 }
 
-/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps...
-pub async fn store(Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
+/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps but replaces failed runs...
+pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
+    let user = auth.user().await?;
     let apps = App::query()
-        .filter(App::id.is_in(&input.app_ids))
+        .filter(App::id.is_in(&input.app_ids) & App::visible_to(user.as_ref()))
         .with(App::active_run)
         .get()
         .await?;
@@ -31,16 +33,20 @@ pub async fn store(Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> 
     let mut refused = Vec::new();
 
     for app in &apps {
-        match app.active_run.as_ref() {
-            Some(run) if replace_in_flight => {
-                runs::cancel(app, run.clone()).await?;
+        let started = async {
+            match app.active_run.as_ref() {
+                Some(run) if replace_in_flight || run.status == RunStatus::Failed => {
+                    runs::cancel(app, run.clone()).await?;
+                }
+                Some(_) => return Ok(None),
+                None => {}
             }
-            Some(_) => continue,
-            None => {}
-        }
 
-        if let Err(error) = runs::start(app, &options).await {
-            tracing::warn!(app = %app.repo, %error, "GitHub refused to start a run");
+            runs::start(app, &options).await
+        };
+
+        if let Err(error) = started.await {
+            tracing::warn!(app = %app.repo, %error, "GitHub refused to start or cancel a run");
             refused.push(app.name.as_str());
         }
     }

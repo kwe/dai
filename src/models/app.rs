@@ -1,7 +1,10 @@
 use laravel::model::{Faker, HasMany, HasOne, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::Run;
+use laravel::db::Condition;
+
+use crate::github;
+use crate::models::{Run, User};
 
 #[model]
 pub struct App {
@@ -24,6 +27,17 @@ pub struct App {
 }
 
 impl App {
+    /// Live, people see the repositories of the installations they can see on GitHub; otherwise everyone sees the demo fleet...
+    pub fn visible_to(user: Option<&User>) -> Condition {
+        if !github::is_live() {
+            return App::github_id.is_null();
+        }
+
+        let installations = user.map(User::installations).unwrap_or_default();
+
+        App::github_id.is_not_null() & App::installation_id.is_in(installations)
+    }
+
     pub fn is_on_github(&self) -> bool {
         self.github_id.is_some()
     }

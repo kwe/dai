@@ -8,30 +8,60 @@ use crate::models::{App, Run, RunKind, RunStatus, RunTarget, stage};
 
 pub const SYNCED_AT_KEY: &str = "github:synced_at";
 
-/// Mirrors every repository the app can see as an app, with the run it has in flight.
+/// Mirrors every repository the app can see as an app, with the run it has in flight. One failing repository or installation doesn't stop the rest...
 pub async fn fleet() -> laravel::Result<()> {
     let mut seen = Vec::new();
+    let mut complete = true;
 
-    for (installation, token) in github::installations().await? {
-        for repository in github::repositories(&token).await? {
-            if repository.archived {
+    for installation in github::installations().await? {
+        let (token, repositories) = match installation_repositories(installation.id).await {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(installation = installation.id, %error, "Couldn't list an installation's repositories");
+                complete = false;
                 continue;
             }
+        };
 
-            let app = sync_app(installation.id, &token, &repository).await?;
-            sync_run(&token, &app).await?;
-            seen.push(app.id);
+        for repository in repositories.iter().filter(|repository| !repository.archived) {
+            match sync_repository(installation.id, &token, repository).await {
+                Ok(app) => seen.push(app.id),
+                Err(error) => {
+                    tracing::warn!(repo = %repository.full_name, %error, "Couldn't sync a repository");
+
+                    if let Some(app) = App::first_where(App::github_id.eq(repository.id)).await? {
+                        seen.push(app.id);
+                    }
+                }
+            }
         }
     }
 
-    App::query()
-        .filter(App::github_id.is_not_null() & App::id.is_not_in(&seen))
-        .delete()
-        .await?;
+    // Only forget repositories when every installation answered, so an outage doesn't empty the dashboard...
+    if complete {
+        App::query()
+            .filter(App::github_id.is_not_null() & App::id.is_not_in(&seen))
+            .delete()
+            .await?;
+    }
 
     cache::put(SYNCED_AT_KEY, laravel::now(), 30.days()).await?;
 
     Ok(())
+}
+
+async fn installation_repositories(installation_id: i64) -> laravel::Result<(String, Vec<Repository>)> {
+    let token = github::installation_token(installation_id).await?;
+    let repositories = github::repositories(&token).await?;
+
+    Ok((token, repositories))
+}
+
+async fn sync_repository(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
+    let app = sync_app(installation_id, token, repository).await?;
+    sync_run(token, &app).await?;
+
+    Ok(app)
 }
 
 async fn sync_app(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
@@ -104,7 +134,7 @@ async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
         .filter(|run| run.github_run_id != in_flight.map(|run| run.id));
 
     for run in stale {
-        finish(token, app, run).await?;
+        follow(token, app, run).await?;
     }
 
     Ok(())
@@ -186,16 +216,19 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
     Ok(())
 }
 
-/// A run that is no longer in flight finished on GitHub; record how it ended...
-async fn finish(token: &str, app: &App, mut run: Run) -> laravel::Result<()> {
-    let ended = match run.github_run_id {
+/// Keeps up with a run tracked besides the one in flight: it may still be going, like one started from the dashboard while a push build runs, or it has ended...
+async fn follow(token: &str, app: &App, mut run: Run) -> laravel::Result<()> {
+    let latest = match run.github_run_id {
         Some(id) => github::run(token, &app.repo, id).await?,
         None => None,
     };
 
-    let status = match &ended {
-        Some(ended) if ended.status.as_deref() != Some("completed") => return Ok(()),
-        Some(ended) => status_of(ended),
+    let status = match &latest {
+        Some(latest) if latest.status.as_deref() != Some("completed") => {
+            let jobs = github::jobs(token, &app.repo, latest.id).await?;
+            return save_run(app, latest, &jobs).await;
+        }
+        Some(latest) => status_of(latest),
         None => RunStatus::Cancelled,
     };
 

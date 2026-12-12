@@ -1,5 +1,6 @@
 use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 
@@ -8,6 +9,10 @@ use crate::http::handlers::{dashboard, login};
 use crate::models::User;
 
 pub async fn redirect() -> laravel::Result<Redirect> {
+    if !github::is_live() {
+        return Ok(Redirect::to("/"));
+    }
+
     social::redirect(Provider::GITHUB)
 }
 
@@ -19,15 +24,23 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
         Err(error) => return Err(error.into()),
     };
 
-    if !github::can_see_an_installation(&profile.token.access).await? {
+    let installations = github::visible_installations(&profile.token.access).await?;
+
+    if installations.is_empty() {
         return Ok(redirect!(login::show).with(
             "status",
             "Your GitHub account can't see any repository the app is installed on.",
         ));
     }
 
-    let user = find_or_create_user(&profile).await?;
-    auth.login(&user).remember(true).await?;
+    let mut user = find_or_create_user(&profile).await?;
+    update!(user {
+        installation_ids: Json(installations)
+    })
+    .await?;
+
+    // Not remembered, so access GitHub has since taken away is checked again at the next sign-in...
+    auth.login(&user).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }
@@ -50,10 +63,14 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<User> {
     }
 
     // People who keep their address private still need a unique one; GitHub's noreply address is theirs alone...
-    let email = match (profile.verified_email(), &profile.nickname) {
-        (Some(email), _) => email.to_owned(),
-        (None, Some(login)) => format!("{}+{login}@users.noreply.github.com", profile.id),
-        (None, None) => format!("{}@users.noreply.github.com", profile.id),
+    // Accounts are linked by GitHub id only, never by email, so an address taken by another account falls back to the noreply one...
+    let noreply = match &profile.nickname {
+        Some(login) => format!("{}+{login}@users.noreply.github.com", profile.id),
+        None => format!("{}@users.noreply.github.com", profile.id),
+    };
+    let email = match profile.verified_email() {
+        Some(email) if User::first_where(User::email.eq(email)).await?.is_none() => email.to_owned(),
+        _ => noreply,
     };
 
     create!(User {

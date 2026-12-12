@@ -1,8 +1,10 @@
 use laravel::db::Transaction;
 
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    // Repositories in different accounts may share a name; the GitHub id and full name tell them apart...
     tx.schema()
         .alter("apps", |table| {
+            table.drop_unique(["name"]);
             table.big_integer("github_id").nullable().unique();
             table.big_integer("installation_id").nullable();
             table.string("default_branch").nullable();
@@ -26,6 +28,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("provider").nullable();
             table.string("provider_id").nullable();
             table.string("avatar_url").nullable();
+            table.jsonb("installation_ids").nullable();
 
             table.unique(["provider", "provider_id"]);
         })

@@ -85,13 +85,16 @@ laravel github:sync      # sync once now
 laravel schedule:work    # keep syncing every minute while you develop
 ```
 
-In production, run the scheduler from cron (`* * * * * cd /path/to/dai && ./dai schedule:run`). Dai reads GitHub with ETags, so unchanged repositories don't count against the rate limit.
+In production, run the scheduler from cron (`* * * * * cd /path/to/dai && ./dai schedule:run`). Dai reads GitHub with ETags, so most unchanged responses don't count against the rate limit; each repository still costs a few requests a minute, so very large fleets may want a slower schedule.
 
-Then open the dashboard and **Sign in with GitHub**. Anyone whose GitHub account can see at least one repository the app is installed on may sign in; everyone else is turned away.
+Then open the dashboard and **Sign in with GitHub**. Anyone whose GitHub account can see a repository in one of the app's installations may sign in, and sees (and can start runs for) the repositories of those installations only. Everyone else is turned away. Sign-ins aren't remembered, so access GitHub takes away is checked again at the next sign-in.
+
+Keep the app installable **only on your account**: anyone who installs a public GitHub App on their own account could sign in to see their own repositories through your Dai.
 
 ## How GitHub maps onto the dashboard
 
-- **Apps** are the installation's repositories (archived ones are skipped). The version is the latest release's tag, or the short SHA of the latest deployment to `GITHUB_PRODUCTION_ENVIRONMENT`.
+- **Apps** are the installation's repositories (archived ones are skipped). What's live is the newest *successful* deployment to `GITHUB_PRODUCTION_ENVIRONMENT`; the version shown is the latest release's tag, or that deployment's short SHA.
+- A repository GitHub won't answer for (a missing permission, an outage) is skipped and keeps its last known state; the rest of the sync carries on.
 - **The run in flight** is the newest workflow run that hasn't finished. If none is running and the newest run on the default branch failed, that failure stays on the board until a later run passes.
 - **Kind**: runs of a workflow whose file name contains `patch`, or started by Dependabot or Renovate, are patches; `redeploy` in the file name means a redeploy; everything else is a deploy.
 - **Stage** comes from the name of the job the run is on: `approv`/`review` → Approval, `prod`/`release`/`publish` → Production, `stag`/`preview` → Staging, `test`/`ci`/`lint`/`check` → Test, anything else → Build. A run waiting on an environment's required reviewers is shown as waiting for approval.

@@ -1,5 +1,6 @@
 use laravel::auth::social::Provider;
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db::Json;
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
@@ -18,8 +19,16 @@ pub struct User {
     pub provider: Option<Provider>,
     pub provider_id: Option<String>,
     pub avatar_url: Option<String>,
+    /// The GitHub App installations this person could see when they signed in.
+    pub installation_ids: Option<Json<Vec<i64>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl User {
+    pub fn installations(&self) -> &[i64] {
+        self.installation_ids.as_ref().map_or(&[], |ids| ids.as_slice())
+    }
 }
 
 #[factory(User)]

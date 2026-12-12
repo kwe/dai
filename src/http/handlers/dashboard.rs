@@ -1,3 +1,4 @@
+use laravel::auth::Auth;
 use laravel::cache;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
@@ -5,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
-use crate::models::{App, Run, RunKind, RunStatus};
+use crate::models::{App, Run, RunKind, RunStatus, User};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -19,22 +20,16 @@ pub enum Design {
 
 pub const DESIGN_SESSION_KEY: &str = "dashboard.design";
 
-pub async fn show(session: Session) -> laravel::Result<Page> {
+pub async fn show(session: Session, auth: Auth<User>) -> laravel::Result<Page> {
     let design = session.get(DESIGN_SESSION_KEY).unwrap_or_default();
 
-    render(design).await
+    render(design, auth.user().await?.as_ref()).await
 }
 
-/// Live mode shows the repositories synced from GitHub; otherwise the seeded demo fleet...
-pub async fn render(design: Design) -> laravel::Result<Page> {
+pub async fn render(design: Design, user: Option<&User>) -> laravel::Result<Page> {
     let live = github::is_live();
-    let source = if live {
-        App::github_id.is_not_null()
-    } else {
-        App::github_id.is_null()
-    };
     let apps = App::query()
-        .filter(source)
+        .filter(App::visible_to(user))
         .with(App::active_run)
         .with_max(App::runs, Run::number)
         .order_by(App::name)

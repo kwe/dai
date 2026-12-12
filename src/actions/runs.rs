@@ -15,19 +15,29 @@ pub struct RunOptions {
     pub requires_approval: bool,
 }
 
-/// Starts a run; for an app on GitHub that means dispatching its workflow, which the sync then follows.
-pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Run> {
+/// Starts a run. In live mode that dispatches the app's workflow, which the sync then follows; when GitHub doesn't name the new run, the sync picks it up instead...
+pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Option<Run>> {
     let git_ref = options.git_ref.clone().unwrap_or_else(|| app.branch().to_owned());
     let dispatched = match app.installation_id {
-        Some(installation_id) if app.is_on_github() => Some(dispatch(installation_id, app, options, &git_ref).await?),
+        Some(installation_id) if github::is_live() => match dispatch(installation_id, app, options, &git_ref).await? {
+            Some(dispatched) => Some(dispatched),
+            None => return Ok(None),
+        },
         _ => None,
     };
+
+    if let Some(dispatched) = &dispatched
+        && let Some(synced) = Run::first_where(Run::github_run_id.eq(dispatched.id)).await?
+    {
+        return Ok(Some(synced));
+    }
+
     let number = match &dispatched {
         Some(dispatched) => dispatched.number,
         None => app.runs().max::<i64>(Run::number).await?.unwrap_or_default() + 1,
     };
 
-    create!(Run {
+    let run = create!(Run {
         app,
         number,
         kind: options.kind,
@@ -48,11 +58,13 @@ pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Run> {
         github_run_id: dispatched.as_ref().map(|dispatched| dispatched.id),
         url: dispatched.map(|dispatched| dispatched.url),
     })
-    .await
+    .await?;
+
+    Ok(Some(run))
 }
 
 pub async fn cancel(app: &App, mut run: Run) -> laravel::Result<Run> {
-    if let (Some(installation_id), Some(run_id)) = (app.installation_id, run.github_run_id) {
+    if let (Some(installation_id), Some(run_id), true) = (app.installation_id, run.github_run_id, github::is_live()) {
         let token = github::installation_token(installation_id).await?;
         github::cancel(&token, &app.repo, run_id).await?;
     }
@@ -72,28 +84,36 @@ struct Dispatched {
     url: String,
 }
 
-async fn dispatch(installation_id: i64, app: &App, options: &RunOptions, git_ref: &str) -> laravel::Result<Dispatched> {
+async fn dispatch(
+    installation_id: i64,
+    app: &App,
+    options: &RunOptions,
+    git_ref: &str,
+) -> laravel::Result<Option<Dispatched>> {
     let config = github::config();
     let workflow = match options.kind {
         RunKind::Patch => &config.patch_workflow,
         RunKind::Deploy | RunKind::Redeploy => &config.deploy_workflow,
     };
+    // Workflow inputs arrive as strings in a workflow, so send them that way...
     let inputs = json!({
         "kind": options.kind,
         "target": options.target(),
-        "auto_merge": options.auto_merge,
-        "requires_approval": options.requires_approval,
+        "auto_merge": options.auto_merge.to_string(),
+        "requires_approval": options.requires_approval.to_string(),
     });
 
     let token = github::installation_token(installation_id).await?;
-    let dispatched = github::dispatch(&token, &app.repo, workflow, git_ref, inputs).await?;
+    let Some(dispatched) = github::dispatch(&token, &app.repo, workflow, git_ref, inputs).await? else {
+        return Ok(None);
+    };
     let run = github::run(&token, &app.repo, dispatched.workflow_run_id).await?;
 
-    Ok(Dispatched {
+    Ok(Some(Dispatched {
         id: dispatched.workflow_run_id,
         number: run.map_or(0, |run| run.run_number),
         url: dispatched.html_url,
-    })
+    }))
 }
 
 impl RunOptions {

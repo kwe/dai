@@ -28,7 +28,7 @@ pub fn config() -> GitHub {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Installation {
     pub id: i64,
-    pub account: Account,
+    pub suspended_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -83,6 +83,7 @@ pub struct Step {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Deployment {
+    pub id: i64,
     pub sha: String,
     pub created_at: Timestamp,
 }
@@ -99,18 +100,30 @@ pub struct Dispatched {
     pub html_url: String,
 }
 
-/// Every installation of the app, each with a token that acts on its repositories.
-pub async fn installations() -> laravel::Result<Vec<(Installation, String)>> {
+/// Every installation of the app that isn't suspended.
+pub async fn installations() -> laravel::Result<Vec<Installation>> {
     let jwt = app_jwt()?;
-    let installations: Vec<Installation> = api(&jwt).get("/app/installations?per_page=100").await?.json()?;
-    let mut tokens = Vec::with_capacity(installations.len());
+    let mut installations = Vec::new();
 
-    for installation in installations {
-        let token = installation_token(installation.id).await?;
-        tokens.push((installation, token));
+    for page in 1.. {
+        let batch: Vec<Installation> = api(&jwt)
+            .get(format!("/app/installations?per_page=100&page={page}"))
+            .await?
+            .json()?;
+        let done = batch.len() < 100;
+
+        installations.extend(
+            batch
+                .into_iter()
+                .filter(|installation| installation.suspended_at.is_none()),
+        );
+
+        if done {
+            break;
+        }
     }
 
-    Ok(tokens)
+    Ok(installations)
 }
 
 pub async fn installation_token(installation_id: i64) -> laravel::Result<String> {
@@ -192,28 +205,43 @@ pub async fn jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Vec<J
     Ok(page.map(|page| page.jobs).unwrap_or_default())
 }
 
+/// The newest deployment to the environment that succeeded; a failed or pending one isn't what's live...
 pub async fn latest_deployment(token: &str, repo: &str, environment: &str) -> laravel::Result<Option<Deployment>> {
+    #[derive(Deserialize)]
+    struct Status {
+        state: String,
+    }
+
     let path = format!(
-        "/repos/{repo}/deployments?per_page=1&environment={}",
+        "/repos/{repo}/deployments?per_page=5&environment={}",
         urlencode(environment)
     );
-    let deployments: Option<Vec<Deployment>> = get(token, &path).await?;
+    let deployments: Vec<Deployment> = get(token, &path).await?.unwrap_or_default();
 
-    Ok(deployments.and_then(|deployments| deployments.into_iter().next()))
+    for deployment in deployments {
+        let path = format!("/repos/{repo}/deployments/{}/statuses?per_page=1", deployment.id);
+        let statuses: Vec<Status> = get(token, &path).await?.unwrap_or_default();
+
+        if statuses.first().is_some_and(|status| status.state == "success") {
+            return Ok(Some(deployment));
+        }
+    }
+
+    Ok(None)
 }
 
 pub async fn latest_release(token: &str, repo: &str) -> laravel::Result<Option<Release>> {
     get(token, &format!("/repos/{repo}/releases/latest")).await
 }
 
-/// Starts a workflow, sending the run's options as inputs when the workflow declares them...
+/// Starts a workflow, sending the run's options as inputs when the workflow declares them. GitHub names the new run only where it supports `return_run_details`...
 pub async fn dispatch(
     token: &str,
     repo: &str,
     workflow: &str,
     git_ref: &str,
     inputs: Value,
-) -> laravel::Result<Dispatched> {
+) -> laravel::Result<Option<Dispatched>> {
     let path = format!("/repos/{repo}/actions/workflows/{}/dispatches", urlencode(workflow));
     let body = json!({ "ref": git_ref, "inputs": inputs, "return_run_details": true });
     let response = api(token).post(&path).json(&body).send().await;
@@ -228,7 +256,11 @@ pub async fn dispatch(
         response => response?,
     };
 
-    Ok(response.json()?)
+    if response.status() == 204 {
+        return Ok(None);
+    }
+
+    Ok(Some(response.json()?))
 }
 
 pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()> {
@@ -244,11 +276,30 @@ pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()>
     Ok(())
 }
 
-/// Whether the person behind a user token can see a repository the app is installed on.
-pub async fn can_see_an_installation(user_token: &str) -> laravel::Result<bool> {
-    let installations: Value = api(user_token).get("/user/installations?per_page=1").await?.json()?;
+/// The installations of the app in which the person behind a user token can see a repository.
+pub async fn visible_installations(user_token: &str) -> laravel::Result<Vec<i64>> {
+    #[derive(Deserialize)]
+    struct Page {
+        installations: Vec<Installation>,
+    }
 
-    Ok(installations["total_count"].as_i64().unwrap_or_default() > 0)
+    let mut ids = Vec::new();
+
+    for page in 1.. {
+        let batch: Page = api(user_token)
+            .get(format!("/user/installations?per_page=100&page={page}"))
+            .await?
+            .json()?;
+        let done = batch.installations.len() < 100;
+
+        ids.extend(batch.installations.iter().map(|installation| installation.id));
+
+        if done {
+            break;
+        }
+    }
+
+    Ok(ids)
 }
 
 pub fn short_sha(sha: &str) -> &str {
@@ -263,7 +314,7 @@ async fn get<T: DeserializeOwned>(token: &str, path: &str) -> laravel::Result<Op
         body: Value,
     }
 
-    let key = format!("github:etag:{path}");
+    let key = format!("github:etag:{}:{path}", fingerprint(token));
     let cached: Option<Cached> = cache::get(&key).await.ok().flatten();
     let mut pending = request(token).get(path);
 
@@ -353,6 +404,15 @@ fn private_key(config: &GitHub) -> laravel::Result<String> {
         Some(path) => Ok(std::fs::read_to_string(path)?),
         None => Err(laravel::Error::msg("GITHUB_APP_PRIVATE_KEY is not set")),
     }
+}
+
+/// Keeps each token's cached responses apart, since one path answers differently for each installation...
+fn fingerprint(token: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    let mut hasher = DefaultHasher::new();
+    token.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn is_unexpected_inputs(body: &str) -> bool {
