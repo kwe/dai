@@ -17,7 +17,11 @@ pub struct RunOptions {
 
 /// Starts a run. In live mode that dispatches the app's workflow, which the sync then follows; when GitHub doesn't name the new run, the sync picks it up instead...
 pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Option<Run>> {
-    let git_ref = options.git_ref.clone().unwrap_or_else(|| app.branch().to_owned());
+    let git_ref = if options.kind == RunKind::Redeploy {
+        app.branch().to_owned()
+    } else {
+        options.git_ref.clone().unwrap_or_else(|| app.branch().to_owned())
+    };
     let dispatched = match app.installation_id {
         Some(installation_id) if github::is_live() => match dispatch(installation_id, app, options, &git_ref).await? {
             Some(dispatched) => Some(dispatched),
@@ -96,7 +100,7 @@ async fn dispatch(
         RunKind::Deploy | RunKind::Redeploy => &config.deploy_workflow,
     };
     // Workflow inputs arrive as strings in a workflow, so send them that way...
-    let inputs = json!({
+    let mut inputs = json!({
         "kind": options.kind,
         "target": options.target(),
         "auto_merge": options.auto_merge.to_string(),
@@ -104,10 +108,20 @@ async fn dispatch(
     });
 
     let token = github::installation_token(installation_id).await?;
+    if options.kind == RunKind::Redeploy {
+        let deployment = github::latest_deployment(&token, &app.repo, &config.production_environment)
+            .await?
+            .filter(|d| d.sha == app.sha && d.sha.len() == 40 && d.sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| laravel::Error::msg("Production revision unknown or changed"))?;
+        inputs["deployment_sha"] = json!(deployment.sha);
+    }
     let Some(dispatched) = github::dispatch(&token, &app.repo, workflow, git_ref, inputs).await? else {
         return Ok(None);
     };
-    let run = github::run(&token, &app.repo, dispatched.workflow_run_id).await?;
+    // Dispatch already succeeded. A delayed read must not encourage a duplicate submission.
+    let run = github::run(&token, &app.repo, dispatched.workflow_run_id)
+        .await
+        .unwrap_or_default();
 
     Ok(Some(Dispatched {
         id: dispatched.workflow_run_id,
@@ -129,7 +143,9 @@ impl RunOptions {
     fn to_version(&self, app: &App, git_ref: &str) -> String {
         match self.kind {
             RunKind::Patch => next_patch(&app.version),
-            RunKind::Deploy if git_ref == app.branch() => format!("{git_ref}@{}", github::short_sha(&app.sha)),
+            RunKind::Deploy if !app.is_on_github() && git_ref == app.branch() => {
+                format!("{git_ref}@{}", github::short_sha(&app.sha))
+            }
             RunKind::Deploy => git_ref.to_owned(),
             RunKind::Redeploy => app.version.clone(),
         }

@@ -10,6 +10,7 @@ pub struct StartRuns {
     #[validate(bail, required, max_items(100), each(exists(App::id)))]
     pub app_ids: Vec<i64>,
     pub replace_in_flight: bool,
+    pub replace_run_id: Option<i64>,
     pub kind: RunKind,
     pub target: RunTarget,
     #[validate(max_length(255))]
@@ -28,27 +29,44 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
         .get()
         .await?;
     let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
+    let expected = input.replace_run_id;
     let options = RunOptions::from(input);
 
     let mut refused = Vec::new();
 
+    let mut warnings = Vec::new();
     for app in &apps {
-        let started = async {
-            match app.active_run.as_ref() {
-                Some(run) if replace_in_flight || run.status == RunStatus::Failed => {
-                    runs::cancel(app, run.clone()).await?;
-                }
-                Some(_) => return Ok(None),
-                None => {}
-            }
-
-            runs::start(app, &options).await
-        };
-
-        if let Err(error) = started.await {
-            tracing::warn!(app = %app.repo, %error, "GitHub refused to start or cancel a run");
-            refused.push(app.name.as_str());
+        let previous = app.active_run.as_ref();
+        if let Some(run) = previous
+            && run.status != RunStatus::Failed
+            && (!replace_in_flight || (app.is_on_github() && expected != Some(run.id)))
+        {
+            warnings.push(format!("{} is busy. Refresh and confirm the current run.", app.repo));
+            continue;
         }
+        match runs::start(app, &options).await {
+            Err(error) => {
+                tracing::warn!(app = %app.repo, %error, "Workflow dispatch failed");
+                refused.push(app.name.as_str());
+            }
+            Ok(_) => {
+                if let Some(run) = previous
+                    && let Err(error) = runs::cancel(app, run.clone()).await
+                {
+                    tracing::warn!(app = %app.repo, %error, "Previous run may still be active");
+                    warnings.push(format!(
+                        "{} started. Check the previous run on GitHub before proceeding.",
+                        app.repo
+                    ));
+                }
+            }
+        }
+    }
+    if !warnings.is_empty() {
+        if !refused.is_empty() {
+            warnings.push(format!("Could not start {}.", refused.join(", ")));
+        }
+        return Ok(Redirect::back().with("status", warnings.join(" ")));
     }
 
     if refused.is_empty() {
@@ -58,7 +76,7 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
     Ok(Redirect::back().with(
         "status",
         format!(
-            "GitHub didn't start a run for {}. Check that the workflow exists and has a workflow_dispatch trigger.",
+            "Could not confirm dispatch for {}. Check GitHub runs, workflow inputs and production revision before retrying.",
             refused.join(", ")
         ),
     ))
