@@ -51,16 +51,18 @@ const legend: CSSProperties = { ...sectionHeading, padding: 0, marginBottom: 8 }
 const fieldset: CSSProperties = { margin: 0, padding: 0, border: 0, minWidth: 0 };
 
 export default function StartRunPanel({ multi, targets, options, onOptionsChange, onClose, onStarted }: Props) {
+    const [width, setWidth] = useState(3);
+    const [canary, setCanary] = useState(1);
     const [processing, setProcessing] = useState(false);
     const [errors, setErrors] = useState<string[]>([]);
 
+    const { live } = usePage<SharedProps>().props;
     const subject = multi ? null : targets[0];
     const runnable = targets.filter(
         (target) => target.app.canRun && (!multi || target.live) && (options.kind !== 'redeploy' || !!target.app.sha),
     );
-    const kind: RunKind = multi && options.kind === 'deploy' ? 'patch' : options.kind;
+    const kind: RunKind = !live && multi && options.kind === 'deploy' ? 'patch' : options.kind;
     const target: RunTarget = kind !== 'patch' && options.target === 'pull_request' ? 'staging' : options.target;
-    const { live } = usePage<SharedProps>().props;
     const refs = subject ? deployRefs(subject, live) : [];
     const chosenRef = kind === 'deploy' ? (refs[options.ref] ?? refs[0]) : undefined;
     const plan = dispatchPlan(kind, target, options.requiresApproval);
@@ -91,6 +93,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
             '/runs',
             {
                 app_ids: runnable.map((view) => view.app.id),
+                ...(live && multi ? { concurrency: width, canary } : {}),
                 replace_in_flight: blocked,
                 replace_run_id: blocked ? subject?.app.run?.id : null,
                 kind,
@@ -117,7 +120,11 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
         (kind === 'redeploy' || target === 'production') &&
         !options.requiresApproval &&
         runnable.some((v) => v.app.snapshot?.requiresApproval);
-    const disabled = policyConflict || processing || runnable.length === 0;
+    const disabled =
+        (live && multi && (width < 1 || width > 20 || canary < 0 || canary > Math.min(width, runnable.length))) ||
+        policyConflict ||
+        processing ||
+        runnable.length === 0;
     const skipped = targets.length - runnable.length;
 
     return (
@@ -179,6 +186,41 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                 </div>
             )}
 
+            {multi && live && (
+                <fieldset style={fieldset}>
+                    <legend style={legend}>Rollout groups</legend>
+                    <label>
+                        Max concurrent runs{' '}
+                        <input
+                            className="w-14 rounded bg-slate-800 p-1"
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={width}
+                            onChange={(e) => setWidth(Number(e.target.value))}
+                        />
+                    </label>
+                    <label>
+                        Canary size{' '}
+                        <input
+                            className="w-14 rounded bg-slate-800 p-1"
+                            type="number"
+                            min={0}
+                            max={Math.min(width, runnable.length)}
+                            value={canary}
+                            onChange={(e) => setCanary(Number(e.target.value))}
+                        />
+                    </label>
+                    <p className="text-sm text-slate-300">
+                        First group ·{' '}
+                        {runnable
+                            .slice(0, canary || width)
+                            .map((v) => v.app.repo)
+                            .join(', ')}
+                        . Later groups wait for every run to succeed. A failure stops the batch.
+                    </p>
+                </fieldset>
+            )}
             <fieldset style={fieldset}>
                 <legend style={legend}>What to run</legend>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -189,12 +231,12 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                         label="Patch"
                         hint="The agent finds pending updates, applies them and opens a pull request"
                     />
-                    {!multi && (
+                    {(!multi || live) && (
                         <RadioCard
                             name="run-kind"
                             checked={kind === 'deploy'}
                             onChange={() => set({ kind: 'deploy' })}
-                            label="Deploy a version"
+                            label={multi ? 'Deploy default branches' : 'Deploy a version'}
                             hint="Build and ship a tag, a branch or a commit"
                         />
                     )}
@@ -208,7 +250,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                 </div>
             </fieldset>
 
-            {kind === 'deploy' && (
+            {kind === 'deploy' && !multi && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <h3 style={sectionHeading}>Version to deploy</h3>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -354,7 +396,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                         cursor: disabled ? 'not-allowed' : undefined,
                     }}
                 >
-                    {goLabel(multi, runnable.length, blocked)}
+                    {live && multi ? 'Queue batch' : goLabel(multi, runnable.length, blocked)}
                 </button>
                 <button type="button" onClick={onClose} style={{ ...secondaryButton, flex: '1 1 100px' }}>
                     Cancel

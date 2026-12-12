@@ -6,6 +6,7 @@ use serde_json::json;
 use crate::github;
 use crate::models::{App, Run, RunKind, RunStatus, RunTarget};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RunOptions {
     pub rollback_sha: Option<String>,
     pub kind: RunKind,

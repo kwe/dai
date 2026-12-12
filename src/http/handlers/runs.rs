@@ -1,6 +1,7 @@
 use laravel::auth::Auth;
 use laravel::prelude::*;
 
+use crate::actions::rollouts;
 use crate::actions::runs::{self, RunOptions};
 use crate::models::{App, RunKind, RunStatus, RunTarget, User};
 
@@ -9,6 +10,10 @@ use crate::models::{App, RunKind, RunStatus, RunTarget, User};
 pub struct StartRuns {
     #[validate(bail, required, max_items(100), each(exists(App::id)))]
     pub app_ids: Vec<i64>,
+    #[validate(min_value(1), max_value(20))]
+    pub concurrency: Option<u32>,
+    #[validate(min_value(0), max_value(20))]
+    pub canary: Option<u32>,
     pub rollback_sha: Option<String>,
     pub replace_in_flight: bool,
     pub replace_run_id: Option<i64>,
@@ -21,7 +26,7 @@ pub struct StartRuns {
     pub requires_approval: bool,
 }
 
-/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps but replaces failed runs...
+/// The scheduler advances live batches. Only a single run may replace an active workflow.
 pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
     let user = auth.user().await?;
     let apps = App::query()
@@ -37,6 +42,28 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
             || input.replace_in_flight)
     {
         return Ok(Redirect::back().with("status", "Invalid rollback request."));
+    }
+    if crate::github::is_live() && (input.app_ids.len() > 1 || input.concurrency.is_some()) {
+        let Some(user) = user.as_ref() else {
+            return Err(laravel::abort(403));
+        };
+        let width = input.concurrency.unwrap_or(3) as usize;
+        let canary = input.canary.unwrap_or(1) as usize;
+        if apps.len() != input.app_ids.len()
+            || apps.iter().any(|a| a.active_run.as_ref().is_some())
+            || canary > width
+            || canary > apps.len()
+            || input.replace_in_flight
+            || input.rollback_sha.is_some()
+        {
+            return Ok(Redirect::back().with(
+                "status",
+                "Check repository access, active runs and canary size. No batch was queued.",
+            ));
+        }
+        let pending = input.app_ids.clone();
+        let id = rollouts::enqueue(user, pending, input.into(), width, canary).await?;
+        return Ok(Redirect::back().with("status", format!("Batch #{id} queued for the next sync.")));
     }
     let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
     let expected = input.replace_run_id;
@@ -54,7 +81,13 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
             warnings.push(format!("{} is busy. Refresh and confirm the current run.", app.repo));
             continue;
         }
-        match runs::start(app, &options).await {
+        let result = match user.as_ref() {
+            Some(person) if app.is_on_github() => {
+                rollouts::audited_start(app, person, &options, None, previous.and_then(|r| r.github_run_id)).await
+            }
+            _ => runs::start(app, &options).await,
+        };
+        match result {
             Err(error) => {
                 tracing::warn!(app = %app.repo, %error, "Workflow dispatch failed");
                 refused.push(app.name.as_str());

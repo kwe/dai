@@ -656,3 +656,57 @@ async fn rollback_only_follows_a_previous_success(_app: Application) -> laravel:
     assert_eq!(previous.as_deref(), Some("good"));
     Ok(())
 }
+
+#[laravel::test(app = live)]
+async fn failed_canary_blocks_remaining_targets_and_records_the_actor(app: Application) -> laravel::Result<()> {
+    use laravel::model::update;
+    let user=create!(User::factory(){repository_ids:Json(vec![101_i64,102]),writable_repository_ids:Json(vec![101_i64,102])}).await?;
+    let first = create!(App::factory().on_github(){github_id:101,repo:"kwe/dai"}).await?;
+    let second = create!(App::factory().on_github(){github_id:102,repo:"kwe/second"}).await?;
+    let github = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({"token":"test"}),
+        )
+        .with("/contents/.github/dai.yml?*", 404)
+        .with("/contents/.github/workflows/*", workflow())
+        .with(
+            "/repos/kwe/dai/actions/workflows/deploy.yml/dispatches",
+            json!({"workflow_run_id":9100,"html_url":"https://github.com/kwe/dai/actions/runs/9100"}),
+        )
+        .with("/repos/kwe/dai/actions/runs/9100", workflow_run(9100, "queued", None))
+        .prevent_stray_requests();
+    app.post("/runs")
+        .acting_as(&user)
+        .json(json!({
+          "app_ids":[first.id,second.id],"kind":"deploy","target":"production","replace_in_flight":false,
+          "auto_retry":false,"auto_merge":false,"requires_approval":true,"canary":1,"concurrency":2
+        }))
+        .await
+        .assert_redirect();
+    github.assert_nothing_sent();
+    app::actions::rollouts::advance().await?;
+    let mut run = Run::first_where(Run::github_run_id.eq(9100)).await?.unwrap();
+    assert_eq!(run.app_id, first.id);
+    app::actions::rollouts::advance().await?;
+    update!(run {
+        status: RunStatus::Failed
+    })
+    .await?;
+    app::actions::rollouts::advance().await?;
+    github.assert_not_sent(|r| r.url().contains("kwe/second"));
+    app.assert_database_has("rollouts", json!({"state":"stopped","operator_id":user.id}))
+        .await;
+    app.assert_database_has(
+        "dispatches",
+        json!({"repo":"kwe/dai","actor":format!("{} (#{})",user.name,user.id),"state":"accepted","run_id":9100}),
+    )
+    .await;
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("audit.0.repo", "kwe/dai")
+        .equals("batches.0.state", "stopped");
+    Ok(())
+}

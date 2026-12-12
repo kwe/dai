@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
-use crate::models::{App, Run, RunKind, RunStatus, User};
+use crate::models::{App, Dispatch, Rollout, Run, RunKind, RunStatus, User};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,9 +36,24 @@ pub async fn render(design: Design, user: Option<&User>) -> laravel::Result<Page
         .get()
         .await?;
 
+    let mut batches = Vec::new();
+    let mut audit = Vec::new();
+    if live && let Some(user) = user {
+        let ids = apps.iter().map(|a| a.id).collect::<Vec<_>>();
+        audit = Dispatch::query()
+            .filter(Dispatch::app_id.is_in(&ids))
+            .order_by(Dispatch::id.desc())
+            .limit(100)
+            .get()
+            .await?;
+        batches=Rollout::query().filter(Rollout::operator_id.eq(user.id as i64)).order_by(Rollout::id.desc()).limit(10).get().await?
+            .into_iter().map(|r|serde_json::json!({"id":r.id,"state":r.state,"pending":r.plan["pending"].as_array().map_or(0,Vec::len)})).collect();
+    }
     Ok(inertia::render(
         design.component(),
         DashboardProps {
+            batches,
+            audit,
             organization: organization(live, &apps),
             now: laravel::now().into(),
             synced_at: synced_at(live).await?,
@@ -101,6 +116,8 @@ impl Design {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DashboardProps {
+    batches: Vec<serde_json::Value>,
+    audit: Vec<Dispatch>,
     organization: String,
     now: Timestamp,
     synced_at: Option<Timestamp>,
