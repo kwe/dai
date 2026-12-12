@@ -113,7 +113,11 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
         );
     };
 
-    const disabled = processing || runnable.length === 0;
+    const policyConflict =
+        (kind === 'redeploy' || target === 'production') &&
+        !options.requiresApproval &&
+        runnable.some((v) => v.app.snapshot?.requiresApproval);
+    const disabled = policyConflict || processing || runnable.length === 0;
     const skipped = targets.length - runnable.length;
 
     return (
@@ -164,6 +168,9 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
             )}
 
             {!runnable.length && <p role="status">No writable targets available for this operation.</p>}
+            {policyConflict && (
+                <p role="alert">Enable production approval to satisfy the selected repository policies.</p>
+            )}
             {errors.length > 0 && (
                 <div role="alert" style={notice('#FF8A7A', '#1F1513')}>
                     {errors.map((error) => (

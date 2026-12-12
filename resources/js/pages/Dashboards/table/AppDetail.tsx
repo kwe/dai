@@ -1,3 +1,4 @@
+import { RepositoryDetail } from './Environments';
 import { STAGES, actionsUrl } from '@/lib/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
@@ -7,12 +8,13 @@ const PASSED = '#5BD6A0';
 const PENDING = '#8A94A3';
 
 interface Props {
+    now: string;
     view: AppView;
     onStartRun: () => void;
     onRedeploy: () => void;
 }
 
-export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
+export default function AppDetail({ now, view, onStartRun, onRedeploy }: Props) {
     const { app, meta, live } = view;
 
     return (
@@ -103,6 +105,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                     {app.canRun ? 'Start a new run' : 'Read-only access'}
                 </button>
             </div>
+            <RepositoryDetail app={app} now={now} />
         </div>
     );
 }

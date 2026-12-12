@@ -56,6 +56,7 @@ fn workflow() -> serde_json::Value {
 
 fn github_with_runs(runs: serde_json::Value) -> client::HttpFake {
     client::fake()
+        .with("/contents/.github/dai.yml?*", 404)
         .with(
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
@@ -241,6 +242,7 @@ async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> l
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
         )
+        .with("/contents/.github/dai.yml?*", 404)
         .with("/contents/.github/workflows/*", workflow())
         .with(
             "/repos/kwe/dai/actions/workflows/patch.yml/dispatches",
@@ -297,6 +299,7 @@ async fn missing_approval_input_preserves_the_existing_run(app: Application) -> 
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
         )
+        .with("/contents/.github/dai.yml?*", 404)
         .with(
             "/contents/.github/workflows/*",
             json!({"encoding":"base64","content": STANDARD.encode(
@@ -330,6 +333,7 @@ async fn a_refused_dispatch_tells_the_person_why(app: Application) -> laravel::R
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
         )
+        .with("/contents/.github/dai.yml?*", 404)
         .with("/contents/.github/workflows/*", workflow())
         .with(
             "/dispatches",
@@ -372,6 +376,7 @@ async fn replacing_a_run_cancels_it_on_github(app: Application) -> laravel::Resu
         .with("/repos/kwe/dai/deployments?*",json!([{"id":2,"sha":dai.sha,"created_at":"2026-12-11T09:00:00Z"}]))
         .with("/repos/kwe/dai/deployments/2/statuses?*",json!([{"state":"success"}]))
         .with("/repos/kwe/dai/actions/runs/9001/cancel", client::response().status(202))
+        .with("/contents/.github/dai.yml?*",404)
         .with("/contents/.github/workflows/*", workflow())
         .with(
             "/dispatches",
@@ -626,5 +631,28 @@ async fn a_new_release_does_not_change_production(_app: Application) -> laravel:
         .with("/repos/kwe/dai/commits/*", json!({"sha":"new"}))
         .prevent_stray_requests();
     assert_eq!(app::github::matching_release("token", "kwe/dai", "old").await?, None);
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn rollback_only_follows_a_previous_success(_app: Application) -> laravel::Result<()> {
+    let _github = client::fake()
+        .with(
+            "/repos/kwe/dai/deployments?*",
+            json!([
+                {"id":9,"sha":"newer","created_at":"2026-12-12T10:00:00Z"},
+                {"id":8,"sha":"current","created_at":"2026-12-12T09:00:00Z"},
+                {"id":7,"sha":"bad","created_at":"2026-12-12T08:00:00Z"},
+                {"id":6,"sha":"good","created_at":"2026-12-12T07:00:00Z"}
+            ]),
+        )
+        .with("/deployments/7/statuses?*", json!([{"state":"failure"}]))
+        .with(
+            "/deployments/6/statuses?*",
+            json!([{"state":"inactive"},{"state":"success"}]),
+        )
+        .prevent_stray_requests();
+    let previous = app::github::previous_deployment("token", "kwe/dai", "production", "current").await?;
+    assert_eq!(previous.as_deref(), Some("good"));
     Ok(())
 }

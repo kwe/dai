@@ -27,6 +27,27 @@ export interface Run {
 }
 
 export interface FleetApp {
+    snapshot: {
+        production: string;
+        previous: string | null;
+        name: string | null;
+        requiresApproval: boolean;
+        healthUrl: string | null;
+        syncedAt: string;
+        environments: Record<string, string | null>;
+        history: Array<{
+            id: number;
+            number: number;
+            name: string | null;
+            url: string;
+            status: string | null;
+            failure: string | null;
+            started: string | null;
+            ended: string | null;
+            branch: string | null;
+            sha: string;
+        }>;
+    } | null;
     github: boolean;
     canRun: boolean;
     id: number;

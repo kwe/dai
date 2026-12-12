@@ -3,6 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 
+use crate::github::pipeline::{self, Pipeline};
 use crate::github::{self, Job, Repository, WorkflowRun};
 use crate::models::{App, Run, RunKind, RunStatus, RunTarget, stage};
 
@@ -58,13 +59,20 @@ async fn installation_repositories(installation_id: i64) -> laravel::Result<(Str
 }
 
 async fn sync_repository(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
-    let app = sync_app(installation_id, token, repository).await?;
-    sync_run(token, &app).await?;
+    let runs = github::recent_runs(token, &repository.full_name, None).await?;
+    let app = sync_app(installation_id, token, repository, &runs).await?;
+    sync_run(token, &app, &runs).await?;
 
     Ok(app)
 }
 
-async fn sync_app(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
+async fn sync_app(
+    installation_id: i64,
+    token: &str,
+    repository: &Repository,
+    runs: &[WorkflowRun],
+) -> laravel::Result<App> {
+    let pipeline = Pipeline::load(token, &repository.full_name, &repository.default_branch).await?;
     let environment = &github::config().production_environment;
     let deployment = github::latest_deployment(token, &repository.full_name, environment).await?;
 
@@ -89,9 +97,13 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
         .or(repository.pushed_at)
         .unwrap_or_else(|| laravel::now().into());
 
+    let snapshot = pipeline
+        .snapshot(token, &repository.full_name, environment, &sha, runs)
+        .await?;
     match existing {
         Some(mut app) => {
             update!(app {
+                snapshot: snapshot,
                 name: &repository.name,
                 repo: &repository.full_name,
                 sha,
@@ -106,6 +118,7 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
         }
         None => {
             create!(App {
+                snapshot: snapshot,
                 name: &repository.name,
                 repo: &repository.full_name,
                 sha,
@@ -120,10 +133,9 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
     }
 }
 
-async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
-    let runs = github::recent_runs(token, &app.repo, None).await?;
+async fn sync_run(token: &str, app: &App, runs: &[WorkflowRun]) -> laravel::Result<()> {
     let on_default_branch = github::recent_runs(token, &app.repo, Some(app.branch())).await?;
-    let in_flight = in_flight(&runs, &on_default_branch);
+    let in_flight = in_flight(runs, &on_default_branch);
 
     if let Some(workflow_run) = in_flight {
         let jobs = github::jobs(token, &app.repo, workflow_run.id).await?;
@@ -158,7 +170,7 @@ fn in_flight<'a>(runs: &'a [WorkflowRun], on_default_branch: &'a [WorkflowRun]) 
 }
 
 async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> laravel::Result<()> {
-    let progress = Progress::of(workflow_run, jobs);
+    let progress = Progress::of(workflow_run, jobs, app);
     let git_ref = workflow_run
         .head_branch
         .clone()
@@ -293,10 +305,19 @@ struct Progress {
 }
 
 impl Progress {
-    fn of(run: &WorkflowRun, jobs: &[Job]) -> Progress {
+    fn of(run: &WorkflowRun, jobs: &[Job], app: &App) -> Progress {
         let status = status_of(run);
         let job = current_job(jobs);
-        let stage = match (status, job.and_then(|job| stage_of(&job.name)), kind_of(run)) {
+        let stage = match (
+            status,
+            job.and_then(|job| {
+                app.snapshot
+                    .as_ref()
+                    .and_then(|s| pipeline::mapped_stage(s, &job.name))
+                    .or_else(|| stage_of(&job.name))
+            }),
+            kind_of(run),
+        ) {
             (RunStatus::Approval, _, _) => stage::APPROVAL,
             (_, Some(stage), _) => stage,
             (_, None, RunKind::Patch) => stage::PATCH,
@@ -350,7 +371,7 @@ fn current_step(job: &Job) -> Option<(i16, &github::Step)> {
 }
 
 fn is_failure(conclusion: Option<&str>) -> bool {
-    matches!(conclusion, Some("failure" | "timed_out" | "startup_failure"))
+    conclusion.is_some_and(super::failed_conclusion)
 }
 
 /// The pipeline stage a job's name points to, if any.

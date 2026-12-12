@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import DesignSwitcher, { designUrl } from '@/components/DesignSwitcher';
+import { Environments } from './table/Environments';
 import { countByStatus, sortApps, STAGES, syncLabel } from '@/lib/fleet';
 import type { AppStatus, DashboardProps } from '@/types/fleet';
 
@@ -224,6 +225,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                         </p>
                     </div>
 
+                    <Environments apps={rows.map((view) => view.app)} />
                     <FilterTiles
                         current={filter}
                         count={(id) => (id === 'all' ? apps.length : counts[id])}
@@ -296,6 +298,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                                 <p style={{ margin: 0, color: '#9AA4B2' }}>No apps yet.</p>
                             ) : mode === 'detail' ? (
                                 <AppDetail
+                                    now={now}
                                     view={selected}
                                     onStartRun={() => setMode('start')}
                                     onRedeploy={() => {

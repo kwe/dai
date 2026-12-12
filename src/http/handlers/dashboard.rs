@@ -147,6 +147,7 @@ impl DesignOption {
 #[serde(rename_all = "camelCase")]
 struct FleetApp {
     github: bool,
+    snapshot: Option<serde_json::Value>,
     can_run: bool,
     id: i64,
     name: String,
@@ -184,6 +185,7 @@ impl From<&App> for FleetApp {
     fn from(app: &App) -> Self {
         FleetApp {
             github: app.is_on_github(),
+            snapshot: app.snapshot.clone(),
             can_run: false,
             id: app.id,
             name: app.name.clone(),
