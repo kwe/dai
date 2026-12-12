@@ -1,3 +1,4 @@
+mod actions;
 mod app;
 pub mod config;
 mod console;

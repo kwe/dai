@@ -1,0 +1,221 @@
+import { STAGES } from '@/lib/fleet';
+import type { AppStatus } from '@/types/fleet';
+
+import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
+import type { AppView } from './shared';
+
+const PRIMARY_ACTION: Record<AppStatus, string> = {
+    failed: 'Retry failed job',
+    approval: 'Approve production deploy',
+    running: 'Cancel run',
+    queued: 'Cancel run',
+    live: 'Redeploy current version',
+};
+
+const PASSED = '#5BD6A0';
+const PENDING = '#8A94A3';
+
+interface Props {
+    view: AppView;
+    onStartRun: () => void;
+    onRedeploy: () => void;
+}
+
+export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
+    const { app, meta, live } = view;
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <h2 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>{app.name}</h2>
+                    <StatusPill meta={meta} />
+                </div>
+                <div style={{ fontFamily: MONO, fontSize: 12, color: '#9AA4B2' }}>
+                    {app.repo} · {app.sha}
+                </div>
+                <div style={{ fontFamily: MONO, fontSize: 14 }}>
+                    {live ? `${view.versionFrom} in production` : `${view.versionFrom} → ${view.versionTo}`}
+                </div>
+                <div style={{ color: '#C9D1DB' }}>{view.reason}</div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <h3 style={sectionHeading}>Pipeline, run #{view.runNumber}</h3>
+                <PipelineJobs view={view} />
+            </div>
+
+            {!live && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <h3 style={sectionHeading}>Steps in {view.stage.job}</h3>
+                    <JobSteps view={view} />
+                </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <h3 style={sectionHeading}>Agent activity</h3>
+                <ol
+                    style={{
+                        margin: 0,
+                        padding: '0 0 0 14px',
+                        listStyle: 'none',
+                        borderLeft: '1px solid #2B333E',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                    }}
+                >
+                    {activityLog(view).map((line, index) => (
+                        <li key={index} style={{ color: line.current ? '#E6EAF0' : '#9AA4B2' }}>
+                            {line.text}
+                        </li>
+                    ))}
+                </ol>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                    type="button"
+                    onClick={live ? onRedeploy : undefined}
+                    style={{ ...primaryButton, flex: '1 1 100%' }}
+                >
+                    {PRIMARY_ACTION[view.status]}
+                </button>
+                <a
+                    href={`https://github.com/${app.repo}/actions`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                        flex: '1 1 140px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        minHeight: 44,
+                        boxSizing: 'border-box',
+                        padding: '0 12px',
+                        border: '1px solid #2B333E',
+                        borderRadius: 6,
+                        color: '#E6EAF0',
+                        textDecoration: 'none',
+                        fontWeight: 500,
+                    }}
+                >
+                    Open run on GitHub
+                </a>
+                <button type="button" style={{ ...secondaryButton, flex: '1 1 140px' }}>
+                    Pause agent here
+                </button>
+                <button
+                    type="button"
+                    onClick={onStartRun}
+                    style={{
+                        ...secondaryButton,
+                        flex: '1 1 100%',
+                        border: '1px solid #6CB2FF',
+                        color: '#A5D0FF',
+                        fontWeight: 600,
+                    }}
+                >
+                    Start a new run
+                </button>
+            </div>
+        </div>
+    );
+}
+
+function PipelineJobs({ view }: { view: AppView }) {
+    return (
+        <div style={jobList}>
+            {STAGES.map((stage, index) => {
+                const skipped = !view.runsStage(index);
+                const passed = !skipped && index < view.stageIndex;
+                const current = index === view.stageIndex;
+                const color = passed ? PASSED : current ? view.meta.color : PENDING;
+                const state = skipped ? 'skipped' : passed ? 'passed' : current ? view.meta.word : 'pending';
+
+                return (
+                    <div
+                        key={stage.job}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'baseline',
+                            gap: 10,
+                            padding: '8px 12px',
+                            borderBottom: `1px solid ${index === STAGES.length - 1 ? 'transparent' : '#1E252E'}`,
+                        }}
+                    >
+                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flex: 'none' }} />
+                        <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12 }}>
+                            {stage.job} <span style={{ color: '#9AA4B2' }}>{stage.workflow}</span>
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 500, color }}>{state}</span>
+                        <span
+                            style={{ width: 52, textAlign: 'right', fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}
+                        >
+                            {passed ? stage.duration : current ? view.age : ''}
+                        </span>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function JobSteps({ view }: { view: AppView }) {
+    return (
+        <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {view.stage.steps.map((name, index) => {
+                const done = index + 1 < view.step;
+                const current = index + 1 === view.step;
+
+                return (
+                    <li key={name} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                        <span style={{ width: 18, fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>{index + 1}</span>
+                        <span
+                            style={{
+                                flex: 1,
+                                fontFamily: MONO,
+                                fontSize: 12,
+                                color: done || current ? '#E6EAF0' : '#9AA4B2',
+                            }}
+                        >
+                            {name}
+                        </span>
+                        <span
+                            style={{
+                                fontSize: 12,
+                                fontWeight: 500,
+                                color: done ? PASSED : current ? view.meta.color : PENDING,
+                            }}
+                        >
+                            {done ? 'passed' : current ? view.meta.word : 'pending'}
+                        </span>
+                    </li>
+                );
+            })}
+        </ol>
+    );
+}
+
+interface LogLine {
+    text: string;
+    current: boolean;
+}
+
+function activityLog(view: AppView): LogLine[] {
+    if (view.live) {
+        return [
+            {
+                text: `Last deploy verified healthy ${view.age === 'now' ? 'just now' : `${view.age} ago`}`,
+                current: false,
+            },
+            { text: view.note, current: true },
+        ];
+    }
+
+    return [
+        { text: `Picked up: ${view.reason.charAt(0).toLowerCase()}${view.reason.slice(1)}`, current: false },
+        { text: `Dispatched ${view.stage.workflow} as run #${view.runNumber}`, current: false },
+        { text: view.note, current: true },
+    ];
+}
