@@ -275,7 +275,7 @@ async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> l
 }
 
 #[laravel::test(app = live)]
-async fn a_workflow_without_inputs_is_dispatched_without_them(app: Application) -> laravel::Result<()> {
+async fn inputs_a_workflow_does_not_declare_are_left_out(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
     let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
     let github = client::fake()
@@ -304,7 +304,10 @@ async fn a_workflow_without_inputs_is_dispatched_without_them(app: Application) 
         .await
         .assert_redirect();
 
-    github.assert_sent(|request| request.url().ends_with("/dispatches") && request.data().get("inputs").is_none());
+    github.assert_sent(|request| {
+        let inputs = &request.data()["inputs"];
+        request.url().ends_with("/dispatches") && inputs.get("kind").is_none() && inputs["target"] == "staging"
+    });
     app.assert_database_has("runs", json!({ "app_id": dai.id, "github_run_id": 9100 }))
         .await;
 
@@ -560,6 +563,41 @@ async fn a_rerun_on_github_puts_a_finished_run_back_in_flight(app: Application) 
     app.assert_database_has(
         "runs",
         json!({ "id": earlier.id, "status": "running", "finished_at": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_cancelled_run_does_not_clear_a_failure(app: Application) -> laravel::Result<()> {
+    let mut cancelled = workflow_run(9002, "completed", Some("cancelled"));
+    cancelled["display_title"] = json!("Cancelled by hand");
+    let _github =
+        github_with_runs(json!({ "workflow_runs": [cancelled, workflow_run(9001, "completed", Some("failure"))] }));
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({ "github_run_id": 9001, "status": "failed", "finished_at": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_patch_waiting_for_a_reviewer_shows_at_the_approval_gate(app: Application) -> laravel::Result<()> {
+    let mut waiting = workflow_run(9001, "waiting", None);
+    waiting["path"] = json!(".github/workflows/patch.yml");
+    let _github = github_with_runs(json!({ "workflow_runs": [waiting] }));
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({ "github_run_id": 9001, "kind": "patch", "status": "approval", "stage": 4, "requires_approval": true }),
     )
     .await;
 

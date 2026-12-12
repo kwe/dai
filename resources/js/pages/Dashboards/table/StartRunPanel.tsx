@@ -1,10 +1,10 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
 import { nextMinor, nextPatch, STAGES } from '@/lib/fleet';
 import type { Stage } from '@/lib/fleet';
-import type { RunKind, RunTarget } from '@/types/fleet';
+import type { RunKind, RunTarget, SharedProps } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading } from './shared';
 import type { AppView } from './shared';
@@ -58,7 +58,8 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
     const runnable = multi ? targets.filter((target) => target.live) : targets;
     const kind: RunKind = multi && options.kind === 'deploy' ? 'patch' : options.kind;
     const target: RunTarget = kind !== 'patch' && options.target === 'pull_request' ? 'staging' : options.target;
-    const refs = subject ? deployRefs(subject) : [];
+    const { live } = usePage<SharedProps>().props;
+    const refs = subject ? deployRefs(subject, live) : [];
     const chosenRef = kind === 'deploy' ? (refs[options.ref] ?? refs[0]) : undefined;
     const plan = dispatchPlan(kind, target, options.requiresApproval);
     const blocked = subject !== null && !subject.live;
@@ -278,7 +279,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                 <h3 style={sectionHeading}>What will be dispatched</h3>
                 <div style={{ fontFamily: MONO, fontSize: 12, color: '#C9D1DB' }}>
                     {subject
-                        ? `${subject.app.repo} · ref ${chosenRef?.gitRef ?? 'main'} · started by you`
+                        ? `${subject.app.repo} · ref ${chosenRef?.gitRef ?? subject.app.defaultBranch} · started by you`
                         : `On ${runnable.length} repos · ref main · started by you`}
                 </div>
                 <DispatchPlan plan={plan} />
@@ -337,14 +338,30 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
     );
 }
 
-function deployRefs(view: AppView): DeployRef[] {
-    const latest = nextMinor(view.versionFrom);
+/** Live repositories offer only refs that exist on GitHub; the demo fleet also offers a made-up next tag. */
+function deployRefs(view: AppView, live: boolean): DeployRef[] {
+    const branch = view.app.defaultBranch;
+    const sha = view.app.sha.slice(0, 7);
+    const head: DeployRef = {
+        label: sha ? `${branch} @ ${sha}` : branch,
+        hint: `head of ${branch}`,
+        version: sha ? `${branch}@${sha}` : branch,
+        gitRef: branch,
+    };
+    const current: DeployRef = {
+        label: view.versionFrom,
+        hint: 'in production now',
+        version: view.versionFrom,
+        gitRef: view.versionFrom,
+    };
 
-    return [
-        { label: latest, hint: 'latest tag', version: latest, gitRef: latest },
-        { label: `main @ ${view.app.sha}`, hint: 'head of main', version: `main@${view.app.sha}`, gitRef: 'main' },
-        { label: view.versionFrom, hint: 'in production now', version: view.versionFrom, gitRef: view.versionFrom },
-    ];
+    if (live) {
+        const isTag = view.versionFrom !== 'unreleased' && view.versionFrom !== sha;
+        return isTag ? [head, current] : [head];
+    }
+
+    const latest = nextMinor(view.versionFrom);
+    return [{ label: latest, hint: 'latest tag', version: latest, gitRef: latest }, head, current];
 }
 
 function dispatchPlan(kind: RunKind, target: RunTarget, requiresApproval: boolean): Stage[] {

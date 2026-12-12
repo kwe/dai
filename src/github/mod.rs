@@ -171,17 +171,21 @@ pub async fn repositories(token: &str) -> laravel::Result<Vec<Repository>> {
     Ok(repositories)
 }
 
-pub async fn recent_runs(token: &str, repo: &str) -> laravel::Result<Vec<WorkflowRun>> {
+/// The newest runs on any branch, and separately the newest on one branch, so busy feature branches can't hide it.
+pub async fn recent_runs(token: &str, repo: &str, branch: Option<&str>) -> laravel::Result<Vec<WorkflowRun>> {
     #[derive(Deserialize)]
     struct Page {
         workflow_runs: Vec<WorkflowRun>,
     }
 
-    let page: Option<Page> = get(
-        token,
-        &format!("/repos/{repo}/actions/runs?per_page=10&exclude_pull_requests=true"),
-    )
-    .await?;
+    let path = match branch {
+        Some(branch) => format!(
+            "/repos/{repo}/actions/runs?per_page=10&exclude_pull_requests=true&branch={}",
+            urlencode(branch)
+        ),
+        None => format!("/repos/{repo}/actions/runs?per_page=30&exclude_pull_requests=true"),
+    };
+    let page: Option<Page> = get(token, &path).await?;
 
     Ok(page.map(|page| page.workflow_runs).unwrap_or_default())
 }
@@ -196,13 +200,24 @@ pub async fn jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Vec<J
         jobs: Vec<Job>,
     }
 
-    let page: Option<Page> = get(
-        token,
-        &format!("/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=50"),
-    )
-    .await?;
+    let mut jobs = Vec::new();
 
-    Ok(page.map(|page| page.jobs).unwrap_or_default())
+    for page in 1.. {
+        let path = format!("/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}");
+        let batch: Vec<Job> = get::<Page>(token, &path)
+            .await?
+            .map(|page| page.jobs)
+            .unwrap_or_default();
+        let done = batch.len() < 100;
+
+        jobs.extend(batch);
+
+        if done {
+            break;
+        }
+    }
+
+    Ok(jobs)
 }
 
 /// The newest deployment to the environment that succeeded; a failed or pending one isn't what's live...
@@ -248,17 +263,27 @@ pub async fn dispatch(
     repo: &str,
     workflow: &str,
     git_ref: &str,
-    inputs: Value,
+    mut inputs: Value,
 ) -> laravel::Result<Option<Dispatched>> {
     let path = format!("/repos/{repo}/actions/workflows/{}/dispatches", urlencode(workflow));
     let body = json!({ "ref": git_ref, "inputs": inputs, "return_run_details": true });
     let response = api(token).post(&path).json(&body).send().await;
 
     let response = match response {
-        Err(client::Error::Status(response)) if response.status() == 422 && is_unexpected_inputs(&response.text()) => {
+        Err(client::Error::Status(response)) if response.status() == 422 => {
+            let unexpected = unexpected_inputs(&response.text());
+
+            if unexpected.is_empty() {
+                return Err(client::Error::Status(response).into());
+            }
+
+            if let Some(inputs) = inputs.as_object_mut() {
+                inputs.retain(|name, _| !unexpected.contains(name));
+            }
+
             api(token)
                 .post(&path)
-                .json(json!({ "ref": git_ref, "return_run_details": true }))
+                .json(json!({ "ref": git_ref, "inputs": inputs, "return_run_details": true }))
                 .await?
         }
         response => response?,
@@ -459,8 +484,17 @@ fn fingerprint(token: &str) -> u64 {
     hasher.finish()
 }
 
-fn is_unexpected_inputs(body: &str) -> bool {
-    body.contains("Unexpected inputs")
+/// The input names in GitHub's `Unexpected inputs provided: ["kind", "target"]` refusal...
+fn unexpected_inputs(body: &str) -> Vec<String> {
+    let message: Value = serde_json::from_str(body).unwrap_or_default();
+    let Some(list) = message["message"]
+        .as_str()
+        .and_then(|message| message.split_once("Unexpected inputs provided:"))
+    else {
+        return Vec::new();
+    };
+
+    serde_json::from_str(list.1.trim()).unwrap_or_default()
 }
 
 fn urlencode(value: &str) -> String {

@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Link, router, usePage, usePoll } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import type { Design, DesignId, SharedProps } from '@/types/fleet';
@@ -19,6 +19,9 @@ export default function DesignSwitcher({ designs, current }: Props) {
     const currentName = designs.find((design) => design.id === current)?.name ?? current;
 
     useEffect(() => setNotice(status), [status]);
+
+    // The sync runs every minute, so a live dashboard reloads its props to keep up...
+    usePoll(30_000, {}, { autoStart: live });
 
     return (
         <>

@@ -30,6 +30,7 @@ export interface FleetApp {
     id: number;
     name: string;
     repo: string;
+    defaultBranch: string;
     sha: string;
     version: string;
     deployedAt: string;

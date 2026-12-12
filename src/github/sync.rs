@@ -123,8 +123,9 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
 }
 
 async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
-    let runs = github::recent_runs(token, &app.repo).await?;
-    let in_flight = in_flight(&runs, app.branch());
+    let runs = github::recent_runs(token, &app.repo, None).await?;
+    let on_default_branch = github::recent_runs(token, &app.repo, Some(app.branch())).await?;
+    let in_flight = in_flight(&runs, &on_default_branch);
 
     if let Some(workflow_run) = in_flight {
         let jobs = github::jobs(token, &app.repo, workflow_run.id).await?;
@@ -146,14 +147,15 @@ async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The run still going, or else the latest run on the default branch when it failed and nothing has fixed it yet.
-fn in_flight<'a>(runs: &'a [WorkflowRun], default_branch: &str) -> Option<&'a WorkflowRun> {
+/// The run still going, or else the latest run on the default branch when it failed and nothing has fixed it yet; a cancelled run fixes nothing...
+fn in_flight<'a>(runs: &'a [WorkflowRun], on_default_branch: &'a [WorkflowRun]) -> Option<&'a WorkflowRun> {
     if let Some(run) = runs.iter().find(|run| run.status.as_deref() != Some("completed")) {
         return Some(run);
     }
 
-    runs.iter()
-        .find(|run| run.head_branch.as_deref() == Some(default_branch))
+    on_default_branch
+        .iter()
+        .find(|run| !matches!(run.conclusion.as_deref(), Some("cancelled" | "skipped")))
         .filter(|run| status_of(run) == RunStatus::Failed)
 }
 
@@ -170,16 +172,13 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
     let started_at = workflow_run.run_started_at.unwrap_or(workflow_run.created_at);
 
     match Run::first_where(Run::github_run_id.eq(workflow_run.id)).await? {
+        Some(run) if run.status == RunStatus::Cancelled && run.finished_at.is_some() => {}
         Some(mut run) => {
-            // A rerun keeps its id, so a run that finished earlier is in flight again; one cancelled from here stays cancelled...
-            let finished_at = if run.status == RunStatus::Cancelled {
-                run.finished_at
-            } else {
-                None
-            };
-
+            // A rerun keeps its id, so a run that finished earlier is in flight again...
             update!(run {
-                finished_at,
+                finished_at: None::<Timestamp>,
+                requires_approval: run.requires_approval || progress.status == RunStatus::Approval,
+                to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,
                 stage: progress.stage,
@@ -295,11 +294,11 @@ impl Progress {
     fn of(run: &WorkflowRun, jobs: &[Job]) -> Progress {
         let status = status_of(run);
         let job = current_job(jobs);
-        let stage = match (kind_of(run), status, job) {
-            (RunKind::Patch, _, _) => stage::PATCH,
-            (_, RunStatus::Approval, _) => stage::APPROVAL,
-            (_, _, Some(job)) => stage_of(&job.name),
-            (_, _, None) => stage::BUILD,
+        let stage = match (status, job.and_then(|job| stage_of(&job.name)), kind_of(run)) {
+            (RunStatus::Approval, _, _) => stage::APPROVAL,
+            (_, Some(stage), _) => stage,
+            (_, None, RunKind::Patch) => stage::PATCH,
+            (_, None, _) => stage::BUILD,
         };
         let (step, step_name) =
             match job.and_then(|job| current_step(job).map(|(index, step)| (index, step.name.clone()))) {
@@ -352,19 +351,24 @@ fn is_failure(conclusion: Option<&str>) -> bool {
     matches!(conclusion, Some("failure" | "timed_out" | "startup_failure"))
 }
 
-fn stage_of(job: &str) -> i16 {
+/// The pipeline stage a job's name points to, if any.
+fn stage_of(job: &str) -> Option<i16> {
     let job = job.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| job.contains(word));
 
-    if has(&["approv", "review"]) {
-        stage::APPROVAL
+    if has(&["patch", "bump", "update"]) {
+        Some(stage::PATCH)
+    } else if has(&["approv", "review"]) {
+        Some(stage::APPROVAL)
     } else if has(&["prod", "release", "publish"]) {
-        stage::PRODUCTION
+        Some(stage::PRODUCTION)
     } else if has(&["stag", "preview"]) {
-        stage::STAGING
+        Some(stage::STAGING)
     } else if has(&["test", "ci", "lint", "check", "spec"]) {
-        stage::TEST
+        Some(stage::TEST)
+    } else if has(&["build", "image", "docker", "compile"]) {
+        Some(stage::BUILD)
     } else {
-        stage::BUILD
+        None
     }
 }
