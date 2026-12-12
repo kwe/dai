@@ -76,6 +76,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
             '/runs',
             {
                 app_ids: runnable.map((view) => view.app.id),
+                replace_in_flight: !multi,
                 kind,
                 target: kind === 'redeploy' ? 'production' : target,
                 git_ref: chosenRef?.gitRef ?? null,

@@ -5,6 +5,7 @@ use laravel::testing::prelude::*;
 fn start(app_ids: &[i64], kind: &str) -> serde_json::Value {
     json!({
         "app_ids": app_ids,
+        "replace_in_flight": app_ids.len() == 1,
         "kind": kind,
         "target": "production",
         "git_ref": null,
@@ -93,6 +94,7 @@ async fn deploying_main_targets_the_head_commit(app: Application) -> laravel::Re
     app.post("/runs")
         .json(json!({
             "app_ids": [athena.id],
+            "replace_in_flight": true,
             "kind": "deploy",
             "target": "pull_request",
             "git_ref": "main",
@@ -117,6 +119,7 @@ async fn starting_runs_needs_apps_and_a_known_kind(app: Application) {
     app.post("/runs")
         .json(json!({
             "app_ids": [],
+            "replace_in_flight": false,
             "kind": "rollback",
             "target": "production",
             "auto_retry": true,
@@ -126,4 +129,32 @@ async fn starting_runs_needs_apps_and_a_known_kind(app: Application) {
         .await
         .assert_unprocessable()
         .assert_invalid(&["app_ids", "kind"]);
+}
+
+#[laravel::test]
+async fn a_batch_of_one_busy_app_leaves_its_run_alone(app: Application) -> laravel::Result<()> {
+    let zeus = App::factory().create().await?;
+    let approval = create!(Run::factory() { app: &zeus, status: RunStatus::Approval }).await?;
+
+    app.post("/runs")
+        .json(json!({
+            "app_ids": [zeus.id],
+            "replace_in_flight": false,
+            "kind": "patch",
+            "target": "production",
+            "auto_retry": true,
+            "auto_merge": false,
+            "requires_approval": true,
+        }))
+        .await
+        .assert_redirect();
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": approval.id, "status": "approval", "finished_at": null }),
+    )
+    .await;
+    assert_eq!(Run::query().count().await?, 1);
+
+    Ok(())
 }

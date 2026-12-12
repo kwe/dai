@@ -8,6 +8,7 @@ use crate::models::{App, RunKind, RunTarget};
 pub struct StartRuns {
     #[validate(required, max_items(100))]
     pub app_ids: Vec<i64>,
+    pub replace_in_flight: bool,
     pub kind: RunKind,
     pub target: RunTarget,
     #[validate(max_length(255))]
@@ -17,14 +18,14 @@ pub struct StartRuns {
     pub requires_approval: bool,
 }
 
-/// One app replaces its in-flight run, as the start panel warns; a batch skips apps that are busy...
+/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps...
 pub async fn store(Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
     let apps = App::query()
         .filter(App::id.is_in(&input.app_ids))
         .with(App::active_run)
         .get()
         .await?;
-    let replace_in_flight = apps.len() == 1;
+    let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
     let options = RunOptions::from(input);
 
     for app in &apps {

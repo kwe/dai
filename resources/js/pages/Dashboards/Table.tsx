@@ -59,7 +59,16 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
 
     // Other designs link here with ?panel=start; read it after mount so the server render matches.
     useEffect(() => {
-        if (new URLSearchParams(window.location.search).get('panel') === 'start') setMode('start');
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('panel') !== 'start') return;
+
+        const live = views.find((view) => view.status === 'live');
+        if (live) setSelectedId(live.app.id);
+        setMode('start');
+
+        // Drop the flag so redirects back here after starting a run don't reopen the panel...
+        url.searchParams.delete('panel');
+        window.history.replaceState(window.history.state, '', url);
     }, []);
 
     const needle = query.trim().toLowerCase();
