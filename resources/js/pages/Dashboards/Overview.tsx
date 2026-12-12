@@ -10,8 +10,9 @@ import {
     countByStatus,
     sortApps,
     statusOf,
+    jobName,
     stepName,
-    syncedAgo,
+    syncLabel,
 } from '@/lib/fleet';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
 
@@ -139,7 +140,7 @@ export default function Overview({ now, syncedAt, apps, design, designs }: Dashb
                             className="overview-breathe"
                             style={{ width: 8, height: 8, borderRadius: '50%', background: '#35B37E' }}
                         />
-                        Synced with GitHub {syncedAgo(syncedAt, now)}
+                        {syncLabel(syncedAt, now)}
                     </span>
                     <Link
                         href={`${designUrl('table')}?panel=start`}
@@ -393,7 +394,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                 }}
             >
                 <span style={{ fontFamily: MONO, fontSize: 13 }}>
-                    {stage.job} › {stepName(run)}
+                    {jobName(run)} › {stepName(run)}
                 </span>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#4A505C' }}>
                     {stage.workflow} · step {run.step} of {stage.steps.length} · #{run.number}
@@ -515,7 +516,7 @@ function MotionRow({ app, now }: { app: InFlightApp; now: string }) {
             </div>
             <div style={{ flex: '2 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <span style={{ fontFamily: MONO, fontSize: 13 }}>
-                    {stage.job} › {stepName(run)}
+                    {jobName(run)} › {stepName(run)}
                 </span>
                 <span style={{ fontSize: 13, color: '#4A505C' }}>{run.note}</span>
             </div>

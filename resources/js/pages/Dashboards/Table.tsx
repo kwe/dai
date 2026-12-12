@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 
 import DesignSwitcher, { designUrl } from '@/components/DesignSwitcher';
-import { countByStatus, sortApps, STAGES } from '@/lib/fleet';
+import { countByStatus, sortApps, STAGES, syncLabel } from '@/lib/fleet';
 import type { AppStatus, DashboardProps } from '@/types/fleet';
 
 import AppDetail from './table/AppDetail';
@@ -80,7 +80,6 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
     );
     const selected = views.find((view) => view.app.id === selectedId) ?? views[0];
     const checkedViews = views.filter((view) => checked.has(view.app.id));
-    const syncedSeconds = Math.max(0, Math.round((Date.parse(now) - Date.parse(syncedAt)) / 1000));
 
     const toggleChecked = (id: number) => {
         const next = new Set(checked);
@@ -214,7 +213,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#5BD6A0' }} />
                         <span>Agent active, watching {apps.length - counts.live} runs</span>
                     </div>
-                    <span style={{ color: '#9AA4B2', fontSize: 12 }}>Synced with GitHub {syncedSeconds}s ago</span>
+                    <span style={{ color: '#9AA4B2', fontSize: 12 }}>{syncLabel(syncedAt, now)}</span>
                 </header>
 
                 <main style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -504,7 +503,7 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
             <td>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#E6EAF0' }}>
-                        {live ? 'deploy-prod › verify health' : `${stage.job} › ${view.stepName ?? 'not started'}`}
+                        {live ? 'deploy-prod › verify health' : `${view.jobName} › ${view.stepName ?? 'not started'}`}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
                         {stage.workflow} · {live ? 'passed' : progress} · #{view.runNumber}

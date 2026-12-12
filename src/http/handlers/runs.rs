@@ -1,7 +1,8 @@
+use laravel::auth::Auth;
 use laravel::prelude::*;
 
 use crate::actions::runs::{self, RunOptions};
-use crate::models::{App, RunKind, RunTarget};
+use crate::models::{App, RunKind, RunStatus, RunTarget, User};
 
 #[laravel::input]
 #[validate(anyone)]
@@ -18,29 +19,49 @@ pub struct StartRuns {
     pub requires_approval: bool,
 }
 
-/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps...
-pub async fn store(Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
+/// Starting a run for one app may replace its in-flight run, as the start panel warns; a batch skips busy apps but replaces failed runs...
+pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
+    let user = auth.user().await?;
     let apps = App::query()
-        .filter(App::id.is_in(&input.app_ids))
+        .filter(App::id.is_in(&input.app_ids) & App::runnable_by(user.as_ref()))
         .with(App::active_run)
         .get()
         .await?;
     let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
     let options = RunOptions::from(input);
 
-    for app in &apps {
-        match app.active_run.as_ref() {
-            Some(run) if replace_in_flight => {
-                runs::cancel(run.clone()).await?;
-            }
-            Some(_) => continue,
-            None => {}
-        }
+    let mut refused = Vec::new();
 
-        runs::start(app, &options).await?;
+    for app in &apps {
+        let started = async {
+            match app.active_run.as_ref() {
+                Some(run) if replace_in_flight || run.status == RunStatus::Failed => {
+                    runs::cancel(app, run.clone()).await?;
+                }
+                Some(_) => return Ok(None),
+                None => {}
+            }
+
+            runs::start(app, &options).await
+        };
+
+        if let Err(error) = started.await {
+            tracing::warn!(app = %app.repo, %error, "GitHub refused to start or cancel a run");
+            refused.push(app.name.as_str());
+        }
     }
 
-    Ok(Redirect::back())
+    if refused.is_empty() {
+        return Ok(Redirect::back());
+    }
+
+    Ok(Redirect::back().with(
+        "status",
+        format!(
+            "GitHub didn't start a run for {}. Check that the workflow exists and has a workflow_dispatch trigger.",
+            refused.join(", ")
+        ),
+    ))
 }
 
 impl From<StartRuns> for RunOptions {

@@ -11,6 +11,7 @@ import {
     countByStatus,
     sortApps,
     statusOf,
+    jobName,
     stepName,
     syncedAgo,
 } from '@/lib/fleet';
@@ -127,7 +128,7 @@ export default function Orbit({ organization, now, syncedAt, apps, design, desig
                     </div>
                     <span style={{ flex: '1 1 20px' }} />
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
-                        synced {syncedAgo(syncedAt, now)}
+                        {syncedAt ? `synced ${syncedAgo(syncedAt, now)}` : 'first sync pending'}
                     </span>
                     <Link
                         href={`${designUrl('table')}?panel=start`}
@@ -475,7 +476,9 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
             >
                 <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
                     <span style={{ fontFamily: MONO, fontSize: 14 }}>
-                        {stage.job} › {run ? stepName(run) : stage.steps[stage.steps.length - 1]}
+                        {run
+                            ? `${jobName(run)} › ${stepName(run)}`
+                            : `${stage.job} › ${stage.steps[stage.steps.length - 1]}`}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
                         {step ? `step ${step} of ${stage.steps.length}` : run ? 'queued' : 'live'}
@@ -600,7 +603,7 @@ function WaitingOnYou({ apps, selected, now, onSelect }: SelectionProps & { now:
                         />
                         <span style={{ flex: '0 0 96px', fontWeight: 600 }}>{app.name}</span>
                         <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12, color: '#C9CDD4' }}>
-                            {STAGES[run.stage].job} › {stepName(run)}
+                            {jobName(run)} › {stepName(run)}
                         </span>
                         <span style={{ flex: 'none', fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
                             {age(run.startedAt, now)}

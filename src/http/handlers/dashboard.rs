@@ -1,9 +1,12 @@
+use laravel::auth::Auth;
+use laravel::cache;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{App, Run, RunKind, RunStatus};
+use crate::github;
+use crate::models::{App, Run, RunKind, RunStatus, User};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -17,14 +20,16 @@ pub enum Design {
 
 pub const DESIGN_SESSION_KEY: &str = "dashboard.design";
 
-pub async fn show(session: Session) -> laravel::Result<Page> {
+pub async fn show(session: Session, auth: Auth<User>) -> laravel::Result<Page> {
     let design = session.get(DESIGN_SESSION_KEY).unwrap_or_default();
 
-    render(design).await
+    render(design, auth.user().await?.as_ref()).await
 }
 
-pub async fn render(design: Design) -> laravel::Result<Page> {
+pub async fn render(design: Design, user: Option<&User>) -> laravel::Result<Page> {
+    let live = github::is_live();
     let apps = App::query()
+        .filter(App::visible_to(user))
         .with(App::active_run)
         .with_max(App::runs, Run::number)
         .order_by(App::name)
@@ -34,14 +39,42 @@ pub async fn render(design: Design) -> laravel::Result<Page> {
     Ok(inertia::render(
         design.component(),
         DashboardProps {
-            organization: "olympus-corp",
+            organization: organization(live, &apps),
             now: laravel::now().into(),
-            synced_at: laravel::now().minus(12.seconds()).into(),
+            synced_at: synced_at(live).await?,
             apps: apps.iter().map(FleetApp::from).collect(),
             design,
             designs: DesignOption::all(),
         },
     ))
+}
+
+fn organization(live: bool, apps: &[App]) -> String {
+    if !live {
+        return "olympus-corp".to_owned();
+    }
+
+    let mut owners: Vec<&str> = apps
+        .iter()
+        .filter_map(|app| app.repo.split_once('/'))
+        .map(|(owner, _)| owner)
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+
+    if owners.is_empty() {
+        "github".to_owned()
+    } else {
+        owners.join(", ")
+    }
+}
+
+async fn synced_at(live: bool) -> laravel::Result<Option<Timestamp>> {
+    if !live {
+        return Ok(Some(laravel::now().minus(12.seconds()).into()));
+    }
+
+    cache::get(github::SYNCED_AT_KEY).await
 }
 
 impl Design {
@@ -58,9 +91,9 @@ impl Design {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DashboardProps {
-    organization: &'static str,
+    organization: String,
     now: Timestamp,
-    synced_at: Timestamp,
+    synced_at: Option<Timestamp>,
     apps: Vec<FleetApp>,
     design: Design,
     designs: [DesignOption; 4],
@@ -106,6 +139,7 @@ struct FleetApp {
     id: i64,
     name: String,
     repo: String,
+    default_branch: String,
     sha: String,
     version: String,
     deployed_at: Timestamp,
@@ -129,6 +163,9 @@ struct FleetRun {
     reason: String,
     note: String,
     started_at: Timestamp,
+    url: Option<String>,
+    job: Option<String>,
+    step_name: Option<String>,
 }
 
 impl From<&App> for FleetApp {
@@ -137,6 +174,7 @@ impl From<&App> for FleetApp {
             id: app.id,
             name: app.name.clone(),
             repo: app.repo.clone(),
+            default_branch: app.branch().to_owned(),
             sha: app.sha.clone(),
             version: app.version.clone(),
             deployed_at: app.deployed_at,
@@ -162,6 +200,9 @@ impl From<&Run> for FleetRun {
             reason: run.reason.clone(),
             note: run.note.clone(),
             started_at: run.started_at,
+            url: run.url.clone(),
+            job: run.job.clone(),
+            step_name: run.step_name.clone(),
         }
     }
 }

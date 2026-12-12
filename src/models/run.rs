@@ -36,8 +36,13 @@ pub enum RunTarget {
 pub mod stage {
     pub const PATCH: i16 = 0;
     pub const BUILD: i16 = 1;
+    pub const TEST: i16 = 2;
+    pub const STAGING: i16 = 3;
     pub const APPROVAL: i16 = 4;
     pub const PRODUCTION: i16 = 5;
+
+    /// How many steps the dashboard draws for each stage, in order...
+    pub const STEPS: [i16; 6] = [5, 6, 5, 4, 1, 5];
 }
 
 #[model]
@@ -60,6 +65,10 @@ pub struct Run {
     pub requires_approval: bool,
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
+    pub github_run_id: Option<i64>,
+    pub url: Option<String>,
+    pub job: Option<String>,
+    pub step_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

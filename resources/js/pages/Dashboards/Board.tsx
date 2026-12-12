@@ -2,7 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import type { CSSProperties } from 'react';
 
 import DesignSwitcher, { designUrl } from '@/components/DesignSwitcher';
-import { STAGES, STATUS_ORDER, age, countByStatus, sortApps, statusOf, stepName, syncedAgo } from '@/lib/fleet';
+import { STAGES, STATUS_ORDER, age, countByStatus, sortApps, statusOf, stepName, syncLabel } from '@/lib/fleet';
 import type { Stage } from '@/lib/fleet';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
 
@@ -104,9 +104,7 @@ export default function Board({ organization, now, syncedAt, apps, design, desig
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#5BD6A0' }} />
                         <span>Agent active, watching {inFlight.length} runs</span>
                     </div>
-                    <span style={{ color: '#9AA4B2', fontSize: 12 }}>
-                        Synced with GitHub {syncedAgo(syncedAt, now)}
-                    </span>
+                    <span style={{ color: '#9AA4B2', fontSize: 12 }}>{syncLabel(syncedAt, now)}</span>
                 </header>
 
                 <main style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 20 }}>
