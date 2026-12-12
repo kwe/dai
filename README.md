@@ -158,3 +158,11 @@ stages:
 Dai reads up to eight named environments plus the configured production environment. Exact job names override the stage heuristics. The Table view links differing revisions to GitHub Compare for commits and dependency file changes. Recent workflows show the last ten runs, approximate elapsed time from run start to GitHub's last update, failing jobs or steps and links to the original logs. GitHub retains the logs.
 
 Set a rollback workflow only when it accepts the redeploy inputs and deploys the supplied immutable revision. Dai proposes the previous distinct successful production revision from the latest ten deployments, including successes later marked inactive. It verifies the revision again after confirmation and requests approval. GitHub environment rules must enforce the gate. No rollback is offered without a verified candidate. The health link opens in the operator's browser.
+
+## Rollouts and audit history
+
+Apply migrations and run the scheduler with a shared cache. In live mode select writable idle repositories in Table, choose **Run selected**, then set the canary count and group size (maximum 20). The preview lists the first group. Zero canaries starts with a normal group. Groups use each repository's default branch unless a ref was explicitly requested.
+
+The scheduler starts a group after syncing. It checks stored access again, and requires every run in the preceding group to have a confirmed GitHub success before continuing. A failure, cancellation, lost run ID, busy target or dispatch error stops further groups. Already dispatched runs continue. If the process crashes during dispatch the batch stays in the dispatching state to prevent duplicate submissions. Check GitHub and reselect only outstanding targets.
+
+Table shows your ten latest batches and up to 100 recent dispatch attempts across repositories you can see, with operator, time, submitted options, replacement and GitHub run IDs. This records Dai requests. GitHub remains the source for operations performed directly on GitHub. Access is refreshed at sign-in.

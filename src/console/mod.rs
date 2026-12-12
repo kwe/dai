@@ -13,9 +13,14 @@ fn schedule(schedule: &mut Schedule, config: &Config) {
 
     if config.section::<GitHub>().is_live() {
         schedule
-            .call(crate::github::sync)
+            .call(sync_and_advance)
             .name("github-sync")
             .every_minute()
             .without_overlapping_for(10.minutes());
     }
+}
+
+async fn sync_and_advance() -> laravel::Result<()> {
+    crate::github::sync().await?;
+    crate::actions::rollouts::advance().await
 }

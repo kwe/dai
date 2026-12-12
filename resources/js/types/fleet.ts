@@ -68,6 +68,18 @@ export interface Design {
 }
 
 export interface DashboardProps {
+    batches: Array<{ id: number; state: string; pending: number }>;
+    audit: Array<{
+        id: number;
+        actor: string;
+        repo: string;
+        created_at: string;
+        state: string;
+        rollout_id: number | null;
+        run_id: number | null;
+        replaces: number | null;
+        options: Record<string, unknown>;
+    }>;
     organization: string;
     now: string;
     /** Null until the first sync with GitHub finishes. */

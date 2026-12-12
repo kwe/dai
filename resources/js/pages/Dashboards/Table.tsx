@@ -45,7 +45,7 @@ const navLink: CSSProperties = {
     fontWeight: 500,
 };
 
-export default function Table({ organization, now, syncedAt, apps, design, designs }: DashboardProps) {
+export default function Table({ batches, audit, organization, now, syncedAt, apps, design, designs }: DashboardProps) {
     const views = useMemo(() => sortApps(apps).map((app) => viewOf(app, now)), [apps, now]);
     const counts = useMemo(() => countByStatus(apps), [apps]);
 
@@ -225,6 +225,42 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                         </p>
                     </div>
 
+                    {(batches.length > 0 || audit.length > 0) && (
+                        <details className="rounded-lg border border-slate-700 p-4 text-sm">
+                            <summary className="cursor-pointer font-semibold">
+                                Rollouts and audit history · {batches.filter((b) => b.state === 'waiting').length}{' '}
+                                waiting
+                            </summary>
+                            {batches.map((b) => (
+                                <p key={b.id} className="my-2">
+                                    Batch #{b.id} · {b.state} · {b.pending} remaining in plan
+                                </p>
+                            ))}
+                            <div className="max-h-80 overflow-auto">
+                                {audit.map((a) => (
+                                    <details key={a.id} className="border-t border-slate-700 py-2">
+                                        <summary className="cursor-pointer">
+                                            {new Date(a.created_at).toISOString()} · {a.actor} · {a.repo} ·{' '}
+                                            {String(a.options.kind)} · {a.state}{' '}
+                                            {a.rollout_id && '· batch #' + a.rollout_id}
+                                        </summary>
+                                        {a.run_id && (
+                                            <a
+                                                className="text-blue-300 underline"
+                                                href={'https://github.com/' + a.repo + '/actions/runs/' + a.run_id}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                            >
+                                                Open workflow
+                                            </a>
+                                        )}
+                                        {a.replaces && <p>Replaces GitHub run {a.replaces}</p>}
+                                        <pre className="overflow-auto">{JSON.stringify(a.options, null, 2)}</pre>
+                                    </details>
+                                ))}
+                            </div>
+                        </details>
+                    )}
                     <Environments apps={rows.map((view) => view.app)} />
                     <FilterTiles
                         current={filter}
@@ -261,7 +297,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                                 onClick={openMulti}
                                 style={{ ...primaryButton, minHeight: 40, padding: '0 16px' }}
                             >
-                                Patch selected
+                                Run selected
                             </button>
                         </div>
                     )}

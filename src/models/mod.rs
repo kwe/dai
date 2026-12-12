@@ -1,5 +1,7 @@
 mod app;
+mod rollout;
 mod run;
+pub use rollout::{Dispatch, Rollout};
 mod user;
 
 pub use app::{App, AppFactory};
