@@ -1,0 +1,105 @@
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::models::App;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunKind {
+    Patch,
+    Deploy,
+    Redeploy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Queued,
+    Running,
+    Approval,
+    Failed,
+    Succeeded,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RunTarget {
+    PullRequest,
+    Staging,
+    Production,
+}
+
+/// The pipeline every app runs through, in order: patch, build, test, staging, approval, production.
+pub mod stage {
+    pub const PATCH: i16 = 0;
+    pub const BUILD: i16 = 1;
+    pub const APPROVAL: i16 = 4;
+    pub const PRODUCTION: i16 = 5;
+}
+
+#[model]
+pub struct Run {
+    pub id: i64,
+    pub app_id: i64,
+    pub number: i64,
+    pub kind: RunKind,
+    pub status: RunStatus,
+    pub target: RunTarget,
+    pub git_ref: String,
+    pub stage: i16,
+    pub step: i16,
+    pub from_version: String,
+    pub to_version: String,
+    pub reason: String,
+    pub note: String,
+    pub auto_retry: bool,
+    pub auto_merge: bool,
+    pub requires_approval: bool,
+    pub started_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub app: BelongsTo<App>,
+}
+
+impl Run {
+    pub fn is_active(&self) -> bool {
+        self.finished_at.is_none()
+    }
+}
+
+#[factory(Run)]
+pub struct RunFactory;
+
+impl RunFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Run> {
+        create!(Run {
+            app: App::factory(),
+            number: fake.number(1000..=9999),
+            kind: RunKind::Patch,
+            status: RunStatus::Running,
+            target: RunTarget::Production,
+            git_ref: "main",
+            stage: stage::BUILD,
+            step: 2,
+            from_version: "1.4.2",
+            to_version: "1.4.3",
+            reason: "Dependency bump flagged by the nightly scan",
+            note: "Watching the build",
+            auto_retry: true,
+            auto_merge: false,
+            requires_approval: true,
+            started_at: laravel::now(),
+            finished_at: None::<Timestamp>,
+        })
+    }
+
+    pub fn finished(self) -> Self {
+        self.state(|run, _| run.status(RunStatus::Succeeded).finished_at(laravel::now()))
+    }
+}
