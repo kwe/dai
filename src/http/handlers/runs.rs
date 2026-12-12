@@ -6,7 +6,7 @@ use crate::models::{App, RunKind, RunTarget};
 #[laravel::input]
 #[validate(anyone)]
 pub struct StartRuns {
-    #[validate(required, max_items(100))]
+    #[validate(bail, required, max_items(100), each(exists(App::id)))]
     pub app_ids: Vec<i64>,
     pub replace_in_flight: bool,
     pub kind: RunKind,

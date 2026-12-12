@@ -18,9 +18,10 @@ const PENDING = '#8A94A3';
 interface Props {
     view: AppView;
     onStartRun: () => void;
+    onRedeploy: () => void;
 }
 
-export default function AppDetail({ view, onStartRun }: Props) {
+export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
     const { app, meta, live } = view;
 
     return (
@@ -73,7 +74,11 @@ export default function AppDetail({ view, onStartRun }: Props) {
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button type="button" style={{ ...primaryButton, flex: '1 1 100%' }}>
+                <button
+                    type="button"
+                    onClick={live ? onRedeploy : undefined}
+                    style={{ ...primaryButton, flex: '1 1 100%' }}
+                >
                     {PRIMARY_ACTION[view.status]}
                 </button>
                 <a
@@ -122,9 +127,11 @@ function PipelineJobs({ view }: { view: AppView }) {
     return (
         <div style={jobList}>
             {STAGES.map((stage, index) => {
-                const passed = index < view.stageIndex;
+                const skipped = !view.runsStage(index);
+                const passed = !skipped && index < view.stageIndex;
                 const current = index === view.stageIndex;
                 const color = passed ? PASSED : current ? view.meta.color : PENDING;
+                const state = skipped ? 'skipped' : passed ? 'passed' : current ? view.meta.word : 'pending';
 
                 return (
                     <div
@@ -141,9 +148,7 @@ function PipelineJobs({ view }: { view: AppView }) {
                         <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12 }}>
                             {stage.job} <span style={{ color: '#9AA4B2' }}>{stage.workflow}</span>
                         </span>
-                        <span style={{ fontSize: 12, fontWeight: 500, color }}>
-                            {passed ? 'passed' : current ? view.meta.word : 'pending'}
-                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 500, color }}>{state}</span>
                         <span
                             style={{ width: 52, textAlign: 'right', fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}
                         >

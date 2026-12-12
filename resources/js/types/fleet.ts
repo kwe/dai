@@ -10,6 +10,9 @@ export interface Run {
     kind: RunKind;
     status: RunStatus;
     stage: number;
+    /** Stages before this one are skipped for this kind of run. */
+    firstStage: number;
+    requiresApproval: boolean;
     step: number;
     fromVersion: string;
     toVersion: string;

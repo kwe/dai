@@ -71,6 +71,8 @@ export interface AppView {
     stage: Stage;
     step: number;
     stepName: string | null;
+    /** Whether the run goes through this stage at all; a redeploy, for one, never builds. */
+    runsStage: (index: number) => boolean;
     versionFrom: string;
     versionTo: string;
     reason: string;
@@ -78,6 +80,8 @@ export interface AppView {
     runNumber: number;
     age: string;
 }
+
+const APPROVAL_STAGE = STAGES.findIndex((stage) => stage.job === 'approve-prod');
 
 export function viewOf(app: FleetApp, now: string): AppView {
     const { run } = app;
@@ -96,6 +100,7 @@ export function viewOf(app: FleetApp, now: string): AppView {
         stage,
         step,
         stepName: step > 0 ? (stage.steps[step - 1] ?? null) : null,
+        runsStage: (index) => !run || (index >= run.firstStage && (index !== APPROVAL_STAGE || run.requiresApproval)),
         versionFrom: run?.fromVersion ?? app.version,
         versionTo: run?.toVersion ?? '',
         reason: run?.reason ?? 'In production, no run in flight',

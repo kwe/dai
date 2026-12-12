@@ -71,6 +71,16 @@ impl Run {
     pub fn is_active(&self) -> bool {
         self.finished_at.is_none()
     }
+
+    /// The stage a run of this kind is dispatched at; the stages before it never run...
+    pub fn first_stage(kind: RunKind, requires_approval: bool) -> i16 {
+        match kind {
+            RunKind::Patch => stage::PATCH,
+            RunKind::Deploy => stage::BUILD,
+            RunKind::Redeploy if requires_approval => stage::APPROVAL,
+            RunKind::Redeploy => stage::PRODUCTION,
+        }
+    }
 }
 
 #[factory(Run)]

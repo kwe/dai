@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
 
 import DesignSwitcher, { designUrl } from '@/components/DesignSwitcher';
 import {
@@ -280,6 +281,7 @@ function FleetMap({ apps, selected, onSelect }: SelectionProps) {
                 {stars.map(({ app, x, y, opacity }) => (
                     <span
                         key={app.id}
+                        aria-hidden="true"
                         title={`${app.name} ${app.version}`}
                         style={{
                             position: 'absolute',
@@ -353,9 +355,67 @@ function FleetMap({ apps, selected, onSelect }: SelectionProps) {
                 Runs start on the outer ring and move inward. The centre holds the {stars.length} apps that are live
                 with nothing in flight.
             </p>
+            {stars.length > 0 && (
+                <details style={{ color: '#9BA1AC' }}>
+                    <summary style={{ minHeight: 44, display: 'flex', alignItems: 'center', cursor: 'pointer' }}>
+                        Show the {stars.length} live apps
+                    </summary>
+                    <ul
+                        style={{
+                            margin: '8px 0 0',
+                            padding: 0,
+                            listStyle: 'none',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(min(160px, 100%), 1fr))',
+                            gap: 6,
+                        }}
+                    >
+                        {stars.map(({ app }) => (
+                            <li key={app.id}>
+                                <button
+                                    type="button"
+                                    onClick={() => onSelect(app.id)}
+                                    aria-pressed={app.id === selected?.id}
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        gap: 8,
+                                        width: '100%',
+                                        minHeight: 44,
+                                        padding: '0 12px',
+                                        border: '1px solid #1C1F27',
+                                        borderRadius: 14,
+                                        alignItems: 'center',
+                                        background: app.id === selected?.id ? '#1A1D25' : 'transparent',
+                                        color: '#F2F3F5',
+                                        fontSize: 14,
+                                    }}
+                                >
+                                    <span>{app.name}</span>
+                                    <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
+                                        {app.version}
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            )}
         </section>
     );
 }
+
+const primaryAction: CSSProperties = {
+    flex: '1 1 150px',
+    minHeight: 44,
+    padding: '0 18px',
+    border: 0,
+    borderRadius: 999,
+    background: '#F2F3F5',
+    color: '#07080B',
+    fontSize: 14,
+    fontWeight: 700,
+};
 
 function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
     const { run } = app;
@@ -443,22 +503,25 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                 {run?.note ?? 'Idle. Watching for patches and new releases'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                    type="button"
-                    style={{
-                        flex: '1 1 150px',
-                        minHeight: 44,
-                        padding: '0 18px',
-                        border: 0,
-                        borderRadius: 999,
-                        background: '#F2F3F5',
-                        color: '#07080B',
-                        fontSize: 14,
-                        fontWeight: 700,
-                    }}
-                >
-                    {action}
-                </button>
+                {run ? (
+                    <button type="button" style={primaryAction}>
+                        {action}
+                    </button>
+                ) : (
+                    <Link
+                        href={`${designUrl('table')}?panel=start&app=${app.id}`}
+                        style={{
+                            ...primaryAction,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
+                            textDecoration: 'none',
+                        }}
+                    >
+                        {action}
+                    </Link>
+                )}
                 <a
                     href={actionsUrl(app)}
                     target="_blank"

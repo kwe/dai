@@ -1,7 +1,7 @@
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 
-use crate::models::{App, Run, RunKind, RunStatus, RunTarget, stage};
+use crate::models::{App, Run, RunKind, RunStatus, RunTarget};
 
 pub struct RunOptions {
     pub kind: RunKind,
@@ -25,7 +25,7 @@ pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Run> {
         target: options.target(),
         to_version: options.to_version(app, &git_ref),
         git_ref,
-        stage: options.first_stage(),
+        stage: Run::first_stage(options.kind, options.requires_approval),
         step: 0,
         from_version: &app.version,
         reason: "Started by hand from Argus",
@@ -56,15 +56,6 @@ impl RunOptions {
             (RunKind::Redeploy, _) => RunTarget::Production,
             (RunKind::Deploy, RunTarget::PullRequest) => RunTarget::Staging,
             (_, target) => target,
-        }
-    }
-
-    fn first_stage(&self) -> i16 {
-        match self.kind {
-            RunKind::Patch => stage::PATCH,
-            RunKind::Deploy => stage::BUILD,
-            RunKind::Redeploy if self.requires_approval => stage::APPROVAL,
-            RunKind::Redeploy => stage::PRODUCTION,
         }
     }
 

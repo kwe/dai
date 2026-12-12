@@ -57,17 +57,19 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
     const [checked, setChecked] = useState<ReadonlySet<number>>(new Set());
     const [runOptions, setRunOptions] = useState<RunOptions>(DEFAULT_RUN_OPTIONS);
 
-    // Other designs link here with ?panel=start; read it after mount so the server render matches.
+    // Other designs link here with ?panel=start (and &app=<id>); read it after mount so the server render matches.
     useEffect(() => {
         const url = new URL(window.location.href);
         if (url.searchParams.get('panel') !== 'start') return;
 
-        const live = views.find((view) => view.status === 'live');
-        if (live) setSelectedId(live.app.id);
+        const requested = views.find((view) => String(view.app.id) === url.searchParams.get('app'));
+        const target = requested ?? views.find((view) => view.status === 'live');
+        if (target) setSelectedId(target.app.id);
         setMode('start');
 
-        // Drop the flag so redirects back here after starting a run don't reopen the panel...
+        // Drop the flags so redirects back here after starting a run don't reopen the panel...
         url.searchParams.delete('panel');
+        url.searchParams.delete('app');
         window.history.replaceState(window.history.state, '', url);
     }, []);
 
@@ -294,7 +296,14 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                             {!selected ? (
                                 <p style={{ margin: 0, color: '#9AA4B2' }}>No apps yet.</p>
                             ) : mode === 'detail' ? (
-                                <AppDetail view={selected} onStartRun={() => setMode('start')} />
+                                <AppDetail
+                                    view={selected}
+                                    onStartRun={() => setMode('start')}
+                                    onRedeploy={() => {
+                                        setRunOptions({ ...runOptions, kind: 'redeploy' });
+                                        setMode('start');
+                                    }}
+                                />
                             ) : (
                                 <StartRunPanel
                                     multi={mode === 'multi'}

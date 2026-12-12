@@ -20,6 +20,7 @@ async fn the_dashboard_shows_the_table_design_by_default(app: Application) -> la
             app.equals("name", "Hermes")
                 .equals("run.id", run.id)
                 .equals("run.status", "failed")
+                .equals("run.firstStage", 0)
                 .equals("lastRunNumber", run.number)
                 .etc()
         });

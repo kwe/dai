@@ -158,3 +158,19 @@ async fn a_batch_of_one_busy_app_leaves_its_run_alone(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn starting_runs_rejects_apps_that_do_not_exist(app: Application) -> laravel::Result<()> {
+    let atlas = App::factory().create().await?;
+
+    app.post("/runs")
+        .json(start(&[atlas.id, atlas.id + 1000], "patch"))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["app_ids.1"])
+        .assert_valid(&["app_ids.0"]);
+
+    assert_eq!(Run::query().count().await?, 0);
+
+    Ok(())
+}

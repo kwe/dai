@@ -171,7 +171,7 @@ export default function Overview({ now, syncedAt, apps, design, designs }: Dashb
                         <div
                             style={{
                                 display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
+                                gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))',
                                 gap: 16,
                             }}
                         >
@@ -227,7 +227,7 @@ function Summary({ apps, waiting }: { apps: FleetApp[]; waiting: number }) {
                 <div
                     role="img"
                     aria-label={`All ${apps.length} apps, one bar each, coloured by status`}
-                    style={{ display: 'flex', gap: 4, height: 56, alignItems: 'stretch' }}
+                    style={{ display: 'flex', gap: 'clamp(1px, 0.3vw, 4px)', height: 56, alignItems: 'stretch' }}
                 >
                     {apps.map((app) => {
                         const { label, color } = META[statusOf(app)];
@@ -237,7 +237,12 @@ function Summary({ apps, waiting }: { apps: FleetApp[]; waiting: number }) {
                                 key={app.id}
                                 className="overview-tick"
                                 title={`${app.name}, ${label.toLowerCase()}`}
-                                style={{ flex: 1, minWidth: 3, borderRadius: 6, background: color }}
+                                style={{
+                                    flex: 1,
+                                    minWidth: 1,
+                                    borderRadius: 'clamp(1px, 0.4vw, 6px)',
+                                    background: color,
+                                }}
                             />
                         );
                     })}
