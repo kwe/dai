@@ -55,7 +55,9 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
     const [errors, setErrors] = useState<string[]>([]);
 
     const subject = multi ? null : targets[0];
-    const runnable = multi ? targets.filter((target) => target.live) : targets;
+    const runnable = targets.filter(
+        (target) => target.app.canRun && (!multi || target.live) && (options.kind !== 'redeploy' || !!target.app.sha),
+    );
     const kind: RunKind = multi && options.kind === 'deploy' ? 'patch' : options.kind;
     const target: RunTarget = kind !== 'patch' && options.target === 'pull_request' ? 'staging' : options.target;
     const { live } = usePage<SharedProps>().props;
@@ -161,6 +163,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                 </div>
             )}
 
+            {!runnable.length && <p role="status">No writable targets available for this operation.</p>}
             {errors.length > 0 && (
                 <div role="alert" style={notice('#FF8A7A', '#1F1513')}>
                     {errors.map((error) => (
@@ -324,7 +327,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                                     {view.versionFrom} → {versionAfter(view)}
                                 </span>
                                 <span style={{ fontSize: 12, color: view.live ? '#5BD6A0' : '#F2C14E' }}>
-                                    {view.live ? 'will start' : 'skipped, run in flight'}
+                                    {runnable.includes(view) ? 'will start' : 'skipped'}
                                 </span>
                             </li>
                         ))}

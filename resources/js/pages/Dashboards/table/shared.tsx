@@ -17,7 +17,7 @@ export const STATUS_META: Record<AppStatus, StatusMeta> = {
     approval: { label: 'Approval', word: 'waiting', color: '#F2C14E' },
     running: { label: 'Running', word: 'running', color: '#6CB2FF' },
     queued: { label: 'Queued', word: 'queued', color: '#A7B0BD' },
-    live: { label: 'Live', word: 'passed', color: '#5BD6A0' },
+    live: { label: 'Idle', word: 'idle', color: '#5BD6A0' },
 };
 
 export const sectionHeading: CSSProperties = {
@@ -101,15 +101,15 @@ export function viewOf(app: FleetApp, now: string): AppView {
         stageIndex,
         stage,
         step,
-        jobName: run?.job ?? stage.job,
-        stepName: run?.stepName ?? (step > 0 ? (stage.steps[step - 1] ?? null) : null),
+        jobName: run?.job ?? (app.github ? 'Job pending' : stage.job),
+        stepName: run?.stepName ?? (!app.github && step > 0 ? (stage.steps[step - 1] ?? null) : null),
         runsStage: (index) => !run || (index >= run.firstStage && (index !== APPROVAL_STAGE || run.requiresApproval)),
         versionFrom: run?.fromVersion ?? app.version,
         versionTo: run?.toVersion ?? '',
-        reason: run?.reason ?? 'In production, no run in flight',
-        note: run?.note ?? 'Idle. Watching for patches and new releases',
+        reason: run?.reason ?? (app.sha ? 'No run in flight' : 'Deployment unknown'),
+        note: run?.note ?? 'No active workflow',
         runNumber: run?.number ?? app.lastRunNumber,
-        age: age(run?.startedAt ?? app.deployedAt, now),
+        age: !run && !app.sha ? '—' : age(run?.startedAt ?? app.deployedAt, now),
     };
 }
 

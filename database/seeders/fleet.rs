@@ -99,7 +99,7 @@ const IN_FLIGHT: [InFlight; 21] = [
     InFlight { name: "Heracles", stage: 5, status: RunStatus::Running, step: 4, from: "10.2.3", to: "10.3.0", reason: RELEASE_PR, note: "Full rollout in progress, health checks passing", minutes_ago: 7 },
 ];
 
-/// The demo fleet from the Argus designs: fifty apps, twenty-one of them with a run in flight.
+/// The demo fleet from the Dai designs: fifty apps, twenty-one of them with a run in flight.
 #[seeder]
 pub async fn fleet() -> laravel::Result<()> {
     let now = laravel::now();

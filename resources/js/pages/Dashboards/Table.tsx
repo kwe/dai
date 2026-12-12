@@ -33,7 +33,7 @@ const FILTERS: { id: Filter; label: string; color: string }[] = [
     { id: 'approval', label: 'Waiting for approval', color: STATUS_META.approval.color },
     { id: 'running', label: 'Running', color: STATUS_META.running.color },
     { id: 'queued', label: 'Queued', color: STATUS_META.queued.color },
-    { id: 'live', label: 'Live, nothing in flight', color: STATUS_META.live.color },
+    { id: 'live', label: 'Idle, nothing in flight', color: STATUS_META.live.color },
 ];
 
 const navLink: CSSProperties = {
@@ -111,7 +111,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                     lineHeight: 1.4,
                 }}
             >
-                <Head title="Argus deployments, table view" />
+                <Head title="Dai deployments, table view" />
                 <style>{PAGE_CSS}</style>
 
                 <header
@@ -134,7 +134,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                             />
                             <circle cx="13" cy="13" r="3.6" fill="#F2C14E" />
                         </svg>
-                        <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '.01em' }}>Argus</span>
+                        <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '.01em' }}>Dai</span>
                         <span style={{ fontFamily: MONO, fontSize: 12, color: '#9AA4B2' }}>{organization}</span>
                     </div>
                     <nav aria-label="Views" style={{ display: 'flex', gap: 4 }}>
@@ -211,7 +211,7 @@ export default function Table({ organization, now, syncedAt, apps, design, desig
                         }}
                     >
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#5BD6A0' }} />
-                        <span>Agent active, watching {apps.length - counts.live} runs</span>
+                        <span>{apps.length - counts.live} runs need attention or are in progress</span>
                     </div>
                     <span style={{ color: '#9AA4B2', fontSize: 12 }}>{syncLabel(syncedAt, now)}</span>
                 </header>
@@ -496,17 +496,17 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
             </td>
             <td>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 5 }}>
-                    <StageBar view={view} />
-                    <span style={{ fontSize: 12, color: '#C9D1DB' }}>{stage.label}</span>
+                    {!app.github && <StageBar view={view} />}
+                    <span style={{ fontSize: 12, color: '#C9D1DB' }}>{live && !app.sha ? 'Unknown' : stage.label}</span>
                 </div>
             </td>
             <td>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#E6EAF0' }}>
-                        {live ? 'deploy-prod › verify health' : `${view.jobName} › ${view.stepName ?? 'not started'}`}
+                        {live ? 'No active run' : `${view.jobName} › ${view.stepName ?? 'not started'}`}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
-                        {stage.workflow} · {live ? 'passed' : progress} · #{view.runNumber}
+                        {app.github ? (app.run ? '#' + app.run.number : app.sha.slice(0, 7)) : progress}
                     </span>
                 </div>
             </td>
@@ -515,7 +515,7 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2, fontFamily: MONO, fontSize: 12 }}>
                     <span>{view.versionFrom}</span>
                     <span style={{ color: live ? '#9AA4B2' : meta.color }}>
-                        {live ? 'in production' : `→ ${view.versionTo}`}
+                        {live ? (app.sha ? 'in production' : 'unknown') : `→ ${view.versionTo}`}
                     </span>
                 </div>
             </td>

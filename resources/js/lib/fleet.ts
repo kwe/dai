@@ -98,12 +98,13 @@ export function nextMinor(version: string): string {
 
 /** The GitHub job the run is on, or the stage's usual job for demo runs. */
 export function jobName(run: Run): string {
-    return run.job ?? STAGES[run.stage].job;
+    return run.job ?? (run.url ? 'Job pending' : STAGES[run.stage].job);
 }
 
 /** The step the run is on within its stage's job, or "not started" while it waits for a runner. */
 export function stepName(run: Run): string {
     if (run.stepName) return run.stepName;
+    if (run.url) return 'No step reported';
     return run.step ? (STAGES[run.stage].steps[run.step - 1] ?? 'running') : 'not started';
 }
 

@@ -472,7 +472,9 @@ async fn people_see_the_repositories_they_can_see_and_run_the_ones_they_can_push
         .assert_inertia()
         .has_count("apps", 2)
         .equals("apps.0.name", "dai")
-        .equals("apps.1.name", "docs");
+        .equals("apps.1.name", "docs")
+        .equals("apps.0.canRun", true)
+        .equals("apps.1.canRun", false);
     app.post("/runs")
         .acting_as(&user)
         .json(json!({

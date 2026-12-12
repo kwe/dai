@@ -33,7 +33,7 @@ const META: Record<AppStatus, StatusStyle> = {
     approval: { label: 'Needs approval', color: '#F0A81E', fg: '#7A5000', bg: '#FFF1D2', action: 'Approve deploy' },
     running: { label: 'Running', color: '#3B74F0', fg: '#1F4DB8', bg: '#E8EFFD', action: '' },
     queued: { label: 'Queued', color: '#A3A9B4', fg: '#4A505C', bg: '#EEF0F3', action: '' },
-    live: { label: 'Live', color: '#35B37E', fg: '#0E6B43', bg: '#E3F4EC', action: '' },
+    live: { label: 'Idle', color: '#35B37E', fg: '#0E6B43', bg: '#E3F4EC', action: '' },
 };
 
 const MONO = "'JetBrains Mono', monospace";
@@ -85,7 +85,7 @@ export default function Overview({ now, syncedAt, apps, design, designs }: Dashb
 
     return (
         <>
-            <Head title="Argus, calm overview" />
+            <Head title="Dai, calm overview" />
             <style>{CSS}</style>
 
             <div
@@ -118,7 +118,7 @@ export default function Overview({ now, syncedAt, apps, design, designs }: Dashb
                             />
                             <circle cx="14" cy="14" r="2.8" fill="#fff" />
                         </svg>
-                        <span style={{ fontFamily: MANROPE, fontSize: 18, fontWeight: 800 }}>Argus</span>
+                        <span style={{ fontFamily: MANROPE, fontSize: 18, fontWeight: 800 }}>Dai</span>
                     </div>
                     <nav
                         aria-label="Views"
@@ -338,7 +338,7 @@ function AgentFeed({ apps, runs, now }: { apps: InFlightApp[]; runs: number; now
 function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
     const { run } = app;
     const stage = STAGES[run.stage];
-    const { label, fg, bg, action } = META[run.status];
+    const { label, fg, bg } = META[run.status];
 
     return (
         <article
@@ -397,27 +397,11 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                     {jobName(run)} › {stepName(run)}
                 </span>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#4A505C' }}>
-                    {stage.workflow} · step {run.step} of {stage.steps.length} · #{run.number}
+                    {stage.label} · #{run.number}
                 </span>
             </div>
             <p style={{ margin: 0, flex: 1, color: '#33383F' }}>{run.note}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                    type="button"
-                    style={{
-                        flex: '1 1 120px',
-                        minHeight: 44,
-                        padding: '0 16px',
-                        border: 0,
-                        borderRadius: 999,
-                        background: '#15171C',
-                        color: '#FFFFFF',
-                        fontSize: 14,
-                        fontWeight: 600,
-                    }}
-                >
-                    {action}
-                </button>
                 <a
                     href={actionsUrl(app)}
                     target="_blank"
@@ -542,7 +526,7 @@ function LiveAndQuiet({ apps }: { apps: FleetApp[] }) {
             }}
         >
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                <h2 style={{ ...sectionTitle, color: '#0E4A30' }}>Live and quiet</h2>
+                <h2 style={{ ...sectionTitle, color: '#0E4A30' }}>Idle repositories</h2>
                 <span style={{ fontFamily: MANROPE, fontSize: 22, fontWeight: 800, color: '#0E4A30' }}>
                     {apps.length}
                 </span>
