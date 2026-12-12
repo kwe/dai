@@ -87,7 +87,7 @@ laravel schedule:work    # keep syncing every minute while you develop
 
 In production, run the scheduler from cron (`* * * * * cd /path/to/dai && ./dai schedule:run`). Dai reads GitHub with ETags, so most unchanged responses don't count against the rate limit; each repository still costs a few requests a minute, so very large fleets may want a slower schedule.
 
-Then open the dashboard and **Sign in with GitHub**. Anyone whose GitHub account can see a repository in one of the app's installations may sign in, and sees (and can start runs for) the repositories of those installations only. Everyone else is turned away. Sign-ins aren't remembered, so access GitHub takes away is checked again at the next sign-in.
+Then open the dashboard and **Sign in with GitHub**. Anyone whose GitHub account can see a repository the app is installed on may sign in. They see only the repositories they can see on GitHub, and can start or cancel runs only where they can push. Everyone else is turned away. Access is read at sign-in and sign-ins aren't remembered, so a change on GitHub (including a repository newly added to the app) shows up at the next sign-in.
 
 Keep the app installable **only on your account**: anyone who installs a public GitHub App on their own account could sign in to see their own repositories through your Dai.
 

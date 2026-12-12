@@ -27,15 +27,22 @@ pub struct App {
 }
 
 impl App {
-    /// Live, people see the repositories of the installations they can see on GitHub; otherwise everyone sees the demo fleet...
+    /// Live, people see the repositories they could see on GitHub when they signed in; otherwise everyone sees the demo fleet...
     pub fn visible_to(user: Option<&User>) -> Condition {
         if !github::is_live() {
             return App::github_id.is_null();
         }
 
-        let installations = user.map(User::installations).unwrap_or_default();
+        App::github_id.is_in(user.map(User::repositories).unwrap_or_default())
+    }
 
-        App::github_id.is_not_null() & App::installation_id.is_in(installations)
+    /// Starting and cancelling runs live takes push access to the repository on GitHub.
+    pub fn runnable_by(user: Option<&User>) -> Condition {
+        if !github::is_live() {
+            return App::github_id.is_null();
+        }
+
+        App::github_id.is_in(user.map(User::writable_repositories).unwrap_or_default())
     }
 
     pub fn is_on_github(&self) -> bool {

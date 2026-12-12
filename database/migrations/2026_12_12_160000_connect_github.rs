@@ -28,7 +28,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.string("provider").nullable();
             table.string("provider_id").nullable();
             table.string("avatar_url").nullable();
-            table.jsonb("installation_ids").nullable();
+            table.jsonb("repository_ids").nullable();
+            table.jsonb("writable_repository_ids").nullable();
 
             table.unique(["provider", "provider_id"]);
         })

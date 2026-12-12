@@ -23,7 +23,7 @@ pub struct StartRuns {
 pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> {
     let user = auth.user().await?;
     let apps = App::query()
-        .filter(App::id.is_in(&input.app_ids) & App::visible_to(user.as_ref()))
+        .filter(App::id.is_in(&input.app_ids) & App::runnable_by(user.as_ref()))
         .with(App::active_run)
         .get()
         .await?;

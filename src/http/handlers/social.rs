@@ -24,9 +24,9 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
         Err(error) => return Err(error.into()),
     };
 
-    let installations = github::visible_installations(&profile.token.access).await?;
+    let accessible = github::accessible_repositories(&profile.token.access).await?;
 
-    if installations.is_empty() {
+    if accessible.is_empty() {
         return Ok(redirect!(login::show).with(
             "status",
             "Your GitHub account can't see any repository the app is installed on.",
@@ -34,8 +34,10 @@ pub async fn callback(auth: Auth<User>) -> laravel::Result<Redirect> {
     }
 
     let mut user = find_or_create_user(&profile).await?;
+    let writable = accessible.iter().filter(|repository| repository.permissions.push);
     update!(user {
-        installation_ids: Json(installations)
+        writable_repository_ids: Json(writable.map(|repository| repository.id).collect::<Vec<_>>()),
+        repository_ids: Json(accessible.iter().map(|repository| repository.id).collect::<Vec<_>>()),
     })
     .await?;
 

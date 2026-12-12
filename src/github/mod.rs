@@ -212,18 +212,26 @@ pub async fn latest_deployment(token: &str, repo: &str, environment: &str) -> la
         state: String,
     }
 
-    let path = format!(
-        "/repos/{repo}/deployments?per_page=5&environment={}",
-        urlencode(environment)
-    );
-    let deployments: Vec<Deployment> = get(token, &path).await?.unwrap_or_default();
+    // Looks a few pages back, past a run of failed attempts, without reading the whole history every minute...
+    for page in 1..=5 {
+        let path = format!(
+            "/repos/{repo}/deployments?per_page=10&page={page}&environment={}",
+            urlencode(environment)
+        );
+        let deployments: Vec<Deployment> = get(token, &path).await?.unwrap_or_default();
+        let done = deployments.len() < 10;
 
-    for deployment in deployments {
-        let path = format!("/repos/{repo}/deployments/{}/statuses?per_page=1", deployment.id);
-        let statuses: Vec<Status> = get(token, &path).await?.unwrap_or_default();
+        for deployment in deployments {
+            let path = format!("/repos/{repo}/deployments/{}/statuses?per_page=1", deployment.id);
+            let statuses: Vec<Status> = get(token, &path).await?.unwrap_or_default();
 
-        if statuses.first().is_some_and(|status| status.state == "success") {
-            return Ok(Some(deployment));
+            if statuses.first().is_some_and(|status| status.state == "success") {
+                return Ok(Some(deployment));
+            }
+        }
+
+        if done {
+            break;
         }
     }
 
@@ -276,30 +284,66 @@ pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()>
     Ok(())
 }
 
-/// The installations of the app in which the person behind a user token can see a repository.
-pub async fn visible_installations(user_token: &str) -> laravel::Result<Vec<i64>> {
+/// A repository of the app's installations that the person behind a user token can see on GitHub.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Accessible {
+    pub id: i64,
+    #[serde(default)]
+    pub permissions: Permissions,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Permissions {
+    #[serde(default)]
+    pub push: bool,
+}
+
+/// Every repository of the app's installations the person behind a user token can see, with whether they can push to it.
+pub async fn accessible_repositories(user_token: &str) -> laravel::Result<Vec<Accessible>> {
     #[derive(Deserialize)]
-    struct Page {
+    struct Installations {
         installations: Vec<Installation>,
     }
 
-    let mut ids = Vec::new();
+    #[derive(Deserialize)]
+    struct Repositories {
+        repositories: Vec<Accessible>,
+    }
+
+    let mut accessible = Vec::new();
 
     for page in 1.. {
-        let batch: Page = api(user_token)
+        let batch: Installations = api(user_token)
             .get(format!("/user/installations?per_page=100&page={page}"))
             .await?
             .json()?;
         let done = batch.installations.len() < 100;
 
-        ids.extend(batch.installations.iter().map(|installation| installation.id));
+        for installation in &batch.installations {
+            for page in 1.. {
+                let repositories: Repositories = api(user_token)
+                    .get(format!(
+                        "/user/installations/{}/repositories?per_page=100&page={page}",
+                        installation.id
+                    ))
+                    .await?
+                    .json()?;
+                let done = repositories.repositories.len() < 100;
+
+                accessible.extend(repositories.repositories);
+
+                if done {
+                    break;
+                }
+            }
+        }
 
         if done {
             break;
         }
     }
 
-    Ok(ids)
+    Ok(accessible)
 }
 
 pub fn short_sha(sha: &str) -> &str {

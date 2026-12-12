@@ -21,7 +21,11 @@ fn live() -> Application {
 }
 
 async fn watcher() -> laravel::Result<User> {
-    create!(User::factory() { installation_ids: Json(vec![7_i64]) }).await
+    create!(User::factory() {
+        repository_ids: Json(vec![101_i64, 102]),
+        writable_repository_ids: Json(vec![101_i64]),
+    })
+    .await
 }
 
 fn workflow_run(id: i64, status: &str, conclusion: Option<&str>) -> serde_json::Value {
@@ -185,7 +189,7 @@ async fn guests_sign_in_before_seeing_live_repositories(app: Application) {
 #[laravel::test(app = live)]
 async fn the_dashboard_shows_only_repositories_from_github_when_live(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
-    create!(App::factory().on_github() { name: "dai", repo: "kwe/dai" }).await?;
+    create!(App::factory().on_github() { github_id: 101, name: "dai", repo: "kwe/dai" }).await?;
     App::factory().create().await?;
 
     app.get("/")
@@ -219,7 +223,8 @@ async fn without_a_github_app_the_demo_fleet_is_open_to_anyone(app: Application)
 #[laravel::test(app = live)]
 async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
-    let dai = create!(App::factory().on_github() { name: "dai", repo: "kwe/dai", version: "v1.4.2" }).await?;
+    let dai =
+        create!(App::factory().on_github() { github_id: 101, name: "dai", repo: "kwe/dai", version: "v1.4.2" }).await?;
     let github = client::fake()
         .with(
             "api.github.com/app/installations/7/access_tokens",
@@ -272,7 +277,7 @@ async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> l
 #[laravel::test(app = live)]
 async fn a_workflow_without_inputs_is_dispatched_without_them(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
-    let dai = create!(App::factory().on_github() { repo: "kwe/dai" }).await?;
+    let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
     let github = client::fake()
         .with("api.github.com/app/installations/7/access_tokens", json!({ "token": "ghs_test" }))
         .with(
@@ -309,7 +314,7 @@ async fn a_workflow_without_inputs_is_dispatched_without_them(app: Application) 
 #[laravel::test(app = live)]
 async fn a_refused_dispatch_tells_the_person_why(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
-    let dai = create!(App::factory().on_github() { name: "dai", repo: "kwe/dai" }).await?;
+    let dai = create!(App::factory().on_github() { github_id: 101, name: "dai", repo: "kwe/dai" }).await?;
     let _github = client::fake()
         .with(
             "api.github.com/app/installations/7/access_tokens",
@@ -349,7 +354,7 @@ async fn a_refused_dispatch_tells_the_person_why(app: Application) -> laravel::R
 #[laravel::test(app = live)]
 async fn replacing_a_run_cancels_it_on_github(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
-    let dai = create!(App::factory().on_github() { repo: "kwe/dai" }).await?;
+    let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
     let running = create!(Run::factory() { app: &dai, github_run_id: 9001, status: RunStatus::Running }).await?;
     let github = client::fake()
         .with("api.github.com/app/installations/7/access_tokens", json!({ "token": "ghs_test" }))
@@ -390,6 +395,10 @@ async fn people_who_can_see_an_installation_sign_in_with_github(app: Application
     let _social = social::fake().with(Provider::GITHUB, social::User::fake("460").name("Kevin"));
     let _github = client::fake()
         .with(
+            "api.github.com/user/installations/7/repositories*",
+            json!({ "repositories": [{ "id": 101, "permissions": { "push": true } }, { "id": 102, "permissions": { "push": false } }] }),
+        )
+        .with(
             "api.github.com/user/installations*",
             json!({ "total_count": 1, "installations": [{ "id": 7 }] }),
         )
@@ -403,7 +412,8 @@ async fn people_who_can_see_an_installation_sign_in_with_github(app: Application
         .expect("Kevin signed up");
     assert_eq!(kevin.name, "Kevin");
     assert_eq!(kevin.email, "460@users.noreply.github.com");
-    assert_eq!(kevin.installations(), [7]);
+    assert_eq!(kevin.repositories(), [101, 102]);
+    assert_eq!(kevin.writable_repositories(), [101]);
 
     Ok(())
 }
@@ -431,22 +441,26 @@ async fn people_who_cannot_see_an_installation_are_turned_away(app: Application)
 }
 
 #[laravel::test(app = live)]
-async fn people_only_see_and_start_runs_for_installations_they_can_see(app: Application) -> laravel::Result<()> {
+async fn people_see_the_repositories_they_can_see_and_run_the_ones_they_can_push_to(
+    app: Application,
+) -> laravel::Result<()> {
     let user = watcher().await?;
-    create!(App::factory().on_github() { name: "dai" }).await?;
-    let elsewhere = create!(App::factory().on_github() { name: "theirs", installation_id: 8 }).await?;
+    create!(App::factory().on_github() { name: "dai", github_id: 101 }).await?;
+    let read_only = create!(App::factory().on_github() { name: "docs", github_id: 102 }).await?;
+    create!(App::factory().on_github() { name: "theirs", github_id: 103 }).await?;
     let github = client::fake().prevent_stray_requests();
 
     app.get("/")
         .acting_as(&user)
         .await
         .assert_inertia()
-        .has_count("apps", 1)
-        .equals("apps.0.name", "dai");
+        .has_count("apps", 2)
+        .equals("apps.0.name", "dai")
+        .equals("apps.1.name", "docs");
     app.post("/runs")
         .acting_as(&user)
         .json(json!({
-            "app_ids": [elsewhere.id],
+            "app_ids": [read_only.id],
             "replace_in_flight": true,
             "kind": "deploy",
             "target": "staging",
@@ -531,6 +545,23 @@ async fn one_failing_repository_does_not_stop_the_sync(app: Application) -> lara
     app.assert_database_has("apps", json!({ "github_id": 101, "version": "unreleased" }))
         .await;
     app.assert_database_missing("apps", json!({ "github_id": 102 })).await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_rerun_on_github_puts_a_finished_run_back_in_flight(app: Application) -> laravel::Result<()> {
+    let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
+    let earlier = create!(Run::factory().finished() { app: &dai, github_run_id: 9001 }).await?;
+    let _github = github_with_runs(json!({ "workflow_runs": [workflow_run(9001, "in_progress", None)] }));
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": earlier.id, "status": "running", "finished_at": null }),
+    )
+    .await;
 
     Ok(())
 }

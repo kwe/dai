@@ -69,23 +69,29 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
     let deployment = github::latest_deployment(token, &repository.full_name, environment).await?;
     let release = github::latest_release(token, &repository.full_name).await?;
 
-    let sha = deployment
-        .as_ref()
-        .map(|deployment| deployment.sha.clone())
-        .unwrap_or_default();
-    let version = match (&release, &deployment) {
-        (Some(release), _) => release.tag_name.clone(),
-        (None, Some(deployment)) => github::short_sha(&deployment.sha).to_owned(),
-        (None, None) => "unreleased".to_owned(),
+    let existing = App::first_where(App::github_id.eq(repository.id)).await?;
+    let known = existing.as_ref().filter(|app| !app.sha.is_empty());
+
+    // When no successful deployment is in reach, what was live last time still is...
+    let sha = match (&deployment, known) {
+        (Some(deployment), _) => deployment.sha.clone(),
+        (None, Some(app)) => app.sha.clone(),
+        (None, None) => String::new(),
+    };
+    let version = match &release {
+        Some(release) => release.tag_name.clone(),
+        None if !sha.is_empty() => github::short_sha(&sha).to_owned(),
+        None => "unreleased".to_owned(),
     };
     let deployed_at = deployment
         .as_ref()
         .map(|deployment| deployment.created_at)
+        .or(known.map(|app| app.deployed_at))
         .or_else(|| release.as_ref().and_then(|release| release.published_at))
         .or(repository.pushed_at)
         .unwrap_or_else(|| laravel::now().into());
 
-    match App::first_where(App::github_id.eq(repository.id)).await? {
+    match existing {
         Some(mut app) => {
             update!(app {
                 name: &repository.name,
@@ -165,7 +171,15 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
 
     match Run::first_where(Run::github_run_id.eq(workflow_run.id)).await? {
         Some(mut run) => {
+            // A rerun keeps its id, so a run that finished earlier is in flight again; one cancelled from here stays cancelled...
+            let finished_at = if run.status == RunStatus::Cancelled {
+                run.finished_at
+            } else {
+                None
+            };
+
             update!(run {
+                finished_at,
                 number: workflow_run.run_number,
                 status: progress.status,
                 stage: progress.stage,

@@ -19,15 +19,21 @@ pub struct User {
     pub provider: Option<Provider>,
     pub provider_id: Option<String>,
     pub avatar_url: Option<String>,
-    /// The GitHub App installations this person could see when they signed in.
-    pub installation_ids: Option<Json<Vec<i64>>>,
+    /// The GitHub ids of the repositories this person could see when they signed in.
+    pub repository_ids: Option<Json<Vec<i64>>>,
+    /// The ones of those they could push to, and so start and cancel runs for.
+    pub writable_repository_ids: Option<Json<Vec<i64>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
 impl User {
-    pub fn installations(&self) -> &[i64] {
-        self.installation_ids.as_ref().map_or(&[], |ids| ids.as_slice())
+    pub fn repositories(&self) -> &[i64] {
+        self.repository_ids.as_ref().map_or(&[], |ids| ids.as_slice())
+    }
+
+    pub fn writable_repositories(&self) -> &[i64] {
+        self.writable_repository_ids.as_ref().map_or(&[], |ids| ids.as_slice())
     }
 }
 
