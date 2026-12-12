@@ -141,7 +141,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
 
             {subject && blocked && (
                 <div role="status" style={notice('#F2C14E', '#1C1A12')}>
-                    Run #{subject.runNumber} is in flight at {subject.stage.job}
+                    Run #{subject.runNumber} is in flight at {subject.jobName}
                     {subject.stepName ? ` › ${subject.stepName}` : ''}. Starting a new run cancels it first.
                 </div>
             )}

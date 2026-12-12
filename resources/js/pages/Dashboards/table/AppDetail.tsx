@@ -1,4 +1,4 @@
-import { STAGES } from '@/lib/fleet';
+import { STAGES, actionsUrl } from '@/lib/fleet';
 import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
@@ -47,7 +47,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
 
             {!live && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <h3 style={sectionHeading}>Steps in {view.stage.job}</h3>
+                    <h3 style={sectionHeading}>Steps in {view.jobName}</h3>
                     <JobSteps view={view} />
                 </div>
             )}
@@ -82,7 +82,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                     {PRIMARY_ACTION[view.status]}
                 </button>
                 <a
-                    href={`https://github.com/${app.repo}/actions`}
+                    href={actionsUrl(app)}
                     target="_blank"
                     rel="noreferrer"
                     style={{

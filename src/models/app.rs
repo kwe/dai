@@ -11,6 +11,9 @@ pub struct App {
     pub sha: String,
     pub version: String,
     pub deployed_at: Timestamp,
+    pub github_id: Option<i64>,
+    pub installation_id: Option<i64>,
+    pub default_branch: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -18,6 +21,16 @@ pub struct App {
     pub runs: HasMany<Run>,
     #[has_one(latest_of_many, filter = Run::finished_at.is_null())]
     pub active_run: HasOne<Option<Run>>,
+}
+
+impl App {
+    pub fn is_on_github(&self) -> bool {
+        self.github_id.is_some()
+    }
+
+    pub fn branch(&self) -> &str {
+        self.default_branch.as_deref().unwrap_or("main")
+    }
 }
 
 #[factory(App)]
@@ -33,6 +46,14 @@ impl AppFactory {
             sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
             version: "1.4.2",
             deployed_at: laravel::now(),
+        })
+    }
+
+    pub fn on_github(self) -> Self {
+        self.state(|app, fake| {
+            app.github_id(fake.number(1000..=999_999_i64))
+                .installation_id(7)
+                .default_branch("main")
         })
     }
 }

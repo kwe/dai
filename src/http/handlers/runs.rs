@@ -28,19 +28,34 @@ pub async fn store(Valid(input): Valid<StartRuns>) -> laravel::Result<Redirect> 
     let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
     let options = RunOptions::from(input);
 
+    let mut refused = Vec::new();
+
     for app in &apps {
         match app.active_run.as_ref() {
             Some(run) if replace_in_flight => {
-                runs::cancel(run.clone()).await?;
+                runs::cancel(app, run.clone()).await?;
             }
             Some(_) => continue,
             None => {}
         }
 
-        runs::start(app, &options).await?;
+        if let Err(error) = runs::start(app, &options).await {
+            tracing::warn!(app = %app.repo, %error, "GitHub refused to start a run");
+            refused.push(app.name.as_str());
+        }
     }
 
-    Ok(Redirect::back())
+    if refused.is_empty() {
+        return Ok(Redirect::back());
+    }
+
+    Ok(Redirect::back().with(
+        "status",
+        format!(
+            "GitHub didn't start a run for {}. Check that the workflow exists and has a workflow_dispatch trigger.",
+            refused.join(", ")
+        ),
+    ))
 }
 
 impl From<StartRuns> for RunOptions {

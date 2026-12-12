@@ -19,6 +19,11 @@ export interface Run {
     reason: string;
     note: string;
     startedAt: string;
+    /** The run on GitHub, for apps synced from a GitHub App. */
+    url: string | null;
+    /** The GitHub job and step the run is on, when it is a real workflow run. */
+    job: string | null;
+    stepName: string | null;
 }
 
 export interface FleetApp {
@@ -41,8 +46,24 @@ export interface Design {
 export interface DashboardProps {
     organization: string;
     now: string;
-    syncedAt: string;
+    /** Null until the first sync with GitHub finishes. */
+    syncedAt: string | null;
     apps: FleetApp[];
     design: DesignId;
     designs: Design[];
+}
+
+export interface SignedInUser {
+    name: string;
+    avatarUrl: string | null;
+}
+
+/** Props every page receives from the server. */
+export interface SharedProps {
+    [key: string]: unknown;
+    name: string;
+    status: string | null;
+    /** Whether the apps come from a GitHub App rather than the demo fleet. */
+    live: boolean;
+    user: SignedInUser | null;
 }

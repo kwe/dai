@@ -1,0 +1,323 @@
+use laravel::cache;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+
+use crate::github::{self, Job, Repository, WorkflowRun};
+use crate::models::{App, Run, RunKind, RunStatus, RunTarget, stage};
+
+pub const SYNCED_AT_KEY: &str = "github:synced_at";
+
+/// Mirrors every repository the app can see as an app, with the run it has in flight.
+pub async fn fleet() -> laravel::Result<()> {
+    let mut seen = Vec::new();
+
+    for (installation, token) in github::installations().await? {
+        for repository in github::repositories(&token).await? {
+            if repository.archived {
+                continue;
+            }
+
+            let app = sync_app(installation.id, &token, &repository).await?;
+            sync_run(&token, &app).await?;
+            seen.push(app.id);
+        }
+    }
+
+    App::query()
+        .filter(App::github_id.is_not_null() & App::id.is_not_in(&seen))
+        .delete()
+        .await?;
+
+    cache::put(SYNCED_AT_KEY, laravel::now(), 30.days()).await?;
+
+    Ok(())
+}
+
+async fn sync_app(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
+    let environment = &github::config().production_environment;
+    let deployment = github::latest_deployment(token, &repository.full_name, environment).await?;
+    let release = github::latest_release(token, &repository.full_name).await?;
+
+    let sha = deployment
+        .as_ref()
+        .map(|deployment| deployment.sha.clone())
+        .unwrap_or_default();
+    let version = match (&release, &deployment) {
+        (Some(release), _) => release.tag_name.clone(),
+        (None, Some(deployment)) => github::short_sha(&deployment.sha).to_owned(),
+        (None, None) => "unreleased".to_owned(),
+    };
+    let deployed_at = deployment
+        .as_ref()
+        .map(|deployment| deployment.created_at)
+        .or_else(|| release.as_ref().and_then(|release| release.published_at))
+        .or(repository.pushed_at)
+        .unwrap_or_else(|| laravel::now().into());
+
+    match App::first_where(App::github_id.eq(repository.id)).await? {
+        Some(mut app) => {
+            update!(app {
+                name: &repository.name,
+                repo: &repository.full_name,
+                sha,
+                version,
+                deployed_at,
+                installation_id: installation_id,
+                default_branch: &repository.default_branch,
+            })
+            .await?;
+
+            Ok(app)
+        }
+        None => {
+            create!(App {
+                name: &repository.name,
+                repo: &repository.full_name,
+                sha,
+                version,
+                deployed_at,
+                github_id: repository.id,
+                installation_id: installation_id,
+                default_branch: &repository.default_branch,
+            })
+            .await
+        }
+    }
+}
+
+async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
+    let runs = github::recent_runs(token, &app.repo).await?;
+    let in_flight = in_flight(&runs, app.branch());
+
+    if let Some(workflow_run) = in_flight {
+        let jobs = github::jobs(token, &app.repo, workflow_run.id).await?;
+        save_run(app, workflow_run, &jobs).await?;
+    }
+
+    let stale = app
+        .runs()
+        .filter(Run::finished_at.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .filter(|run| run.github_run_id != in_flight.map(|run| run.id));
+
+    for run in stale {
+        finish(token, app, run).await?;
+    }
+
+    Ok(())
+}
+
+/// The run still going, or else the latest run on the default branch when it failed and nothing has fixed it yet.
+fn in_flight<'a>(runs: &'a [WorkflowRun], default_branch: &str) -> Option<&'a WorkflowRun> {
+    if let Some(run) = runs.iter().find(|run| run.status.as_deref() != Some("completed")) {
+        return Some(run);
+    }
+
+    runs.iter()
+        .find(|run| run.head_branch.as_deref() == Some(default_branch))
+        .filter(|run| status_of(run) == RunStatus::Failed)
+}
+
+async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> laravel::Result<()> {
+    let progress = Progress::of(workflow_run, jobs);
+    let git_ref = workflow_run
+        .head_branch
+        .clone()
+        .unwrap_or_else(|| app.branch().to_owned());
+    let reason = workflow_run
+        .display_title
+        .clone()
+        .unwrap_or_else(|| format!("{} on {git_ref}", workflow_run.event));
+    let started_at = workflow_run.run_started_at.unwrap_or(workflow_run.created_at);
+
+    match Run::first_where(Run::github_run_id.eq(workflow_run.id)).await? {
+        Some(mut run) => {
+            update!(run {
+                number: workflow_run.run_number,
+                status: progress.status,
+                stage: progress.stage,
+                step: progress.step,
+                job: progress.job,
+                step_name: progress.step_name,
+                note: progress.note,
+                reason,
+                started_at,
+                url: &workflow_run.html_url,
+            })
+            .await?;
+        }
+        None => {
+            let kind = kind_of(workflow_run);
+
+            create!(Run {
+                app,
+                number: workflow_run.run_number,
+                kind,
+                status: progress.status,
+                target: if kind == RunKind::Patch {
+                    RunTarget::PullRequest
+                } else {
+                    RunTarget::Production
+                },
+                git_ref,
+                stage: progress.stage,
+                step: progress.step,
+                from_version: &app.version,
+                to_version: github::short_sha(&workflow_run.head_sha),
+                reason,
+                note: progress.note,
+                auto_retry: false,
+                auto_merge: false,
+                requires_approval: progress.status == RunStatus::Approval,
+                started_at,
+                finished_at: None::<Timestamp>,
+                github_run_id: workflow_run.id,
+                url: &workflow_run.html_url,
+                job: progress.job,
+                step_name: progress.step_name,
+            })
+            .await?;
+        }
+    }
+
+    Ok(())
+}
+
+/// A run that is no longer in flight finished on GitHub; record how it ended...
+async fn finish(token: &str, app: &App, mut run: Run) -> laravel::Result<()> {
+    let ended = match run.github_run_id {
+        Some(id) => github::run(token, &app.repo, id).await?,
+        None => None,
+    };
+
+    let status = match &ended {
+        Some(ended) if ended.status.as_deref() != Some("completed") => return Ok(()),
+        Some(ended) => status_of(ended),
+        None => RunStatus::Cancelled,
+    };
+
+    update!(run {
+        status,
+        finished_at: laravel::now(),
+    })
+    .await
+}
+
+fn status_of(run: &WorkflowRun) -> RunStatus {
+    match (run.status.as_deref(), run.conclusion.as_deref()) {
+        (Some("in_progress"), _) => RunStatus::Running,
+        (Some("waiting" | "action_required"), _) => RunStatus::Approval,
+        (Some("completed"), Some("success" | "neutral" | "skipped")) => RunStatus::Succeeded,
+        (Some("completed"), Some("cancelled")) => RunStatus::Cancelled,
+        (Some("completed"), _) => RunStatus::Failed,
+        _ => RunStatus::Queued,
+    }
+}
+
+fn kind_of(run: &WorkflowRun) -> RunKind {
+    let path = run.path.as_deref().unwrap_or_default().to_lowercase();
+    let branch = run.head_branch.as_deref().unwrap_or_default();
+    let bot = run
+        .actor
+        .as_ref()
+        .is_some_and(|actor| actor.login.starts_with("dependabot") || actor.login.starts_with("renovate"));
+
+    if path.contains("patch") || bot || branch.starts_with("dependabot/") || branch.starts_with("renovate/") {
+        RunKind::Patch
+    } else if path.contains("redeploy") {
+        RunKind::Redeploy
+    } else {
+        RunKind::Deploy
+    }
+}
+
+/// Where a run is in the dashboard's pipeline, read from the job it is on.
+struct Progress {
+    status: RunStatus,
+    stage: i16,
+    step: i16,
+    job: Option<String>,
+    step_name: Option<String>,
+    note: String,
+}
+
+impl Progress {
+    fn of(run: &WorkflowRun, jobs: &[Job]) -> Progress {
+        let status = status_of(run);
+        let job = current_job(jobs);
+        let stage = match (kind_of(run), status, job) {
+            (RunKind::Patch, _, _) => stage::PATCH,
+            (_, RunStatus::Approval, _) => stage::APPROVAL,
+            (_, _, Some(job)) => stage_of(&job.name),
+            (_, _, None) => stage::BUILD,
+        };
+        let (step, step_name) =
+            match job.and_then(|job| current_step(job).map(|(index, step)| (index, step.name.clone()))) {
+                Some((index, name)) => (index.min(stage::STEPS[stage as usize]), Some(name)),
+                None => (0, None),
+            };
+        let workflow = run.name.clone().unwrap_or_else(|| "The workflow".to_owned());
+        let job_name = job.map(|job| job.name.clone());
+
+        let note = match (status, &job_name, &step_name) {
+            (RunStatus::Queued, _, _) => format!("{workflow} is waiting for a runner"),
+            (RunStatus::Approval, _, _) => format!("{workflow} is waiting for a reviewer to approve the deployment"),
+            (RunStatus::Failed, Some(job), Some(step)) => format!("{job} failed at \"{step}\""),
+            (RunStatus::Failed, _, _) => format!("{workflow} failed"),
+            (_, Some(job), _) => format!("{workflow} is running {job}"),
+            _ => format!("{workflow} is running"),
+        };
+
+        Progress {
+            status,
+            stage,
+            step,
+            job: job_name,
+            step_name,
+            note,
+        }
+    }
+}
+
+fn current_job(jobs: &[Job]) -> Option<&Job> {
+    jobs.iter()
+        .find(|job| job.status == "in_progress")
+        .or_else(|| jobs.iter().find(|job| job.status != "completed"))
+        .or_else(|| jobs.iter().find(|job| is_failure(job.conclusion.as_deref())))
+        .or_else(|| jobs.last())
+}
+
+fn current_step(job: &Job) -> Option<(i16, &github::Step)> {
+    let index = job
+        .steps
+        .iter()
+        .position(|step| step.status == "in_progress")
+        .or_else(|| job.steps.iter().position(|step| is_failure(step.conclusion.as_deref())))
+        .or_else(|| job.steps.iter().rposition(|step| step.status == "completed"))?;
+
+    Some((index as i16 + 1, &job.steps[index]))
+}
+
+fn is_failure(conclusion: Option<&str>) -> bool {
+    matches!(conclusion, Some("failure" | "timed_out" | "startup_failure"))
+}
+
+fn stage_of(job: &str) -> i16 {
+    let job = job.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| job.contains(word));
+
+    if has(&["approv", "review"]) {
+        stage::APPROVAL
+    } else if has(&["prod", "release", "publish"]) {
+        stage::PRODUCTION
+    } else if has(&["stag", "preview"]) {
+        stage::STAGING
+    } else if has(&["test", "ci", "lint", "check", "spec"]) {
+        stage::TEST
+    } else {
+        stage::BUILD
+    }
+}

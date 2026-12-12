@@ -96,16 +96,28 @@ export function nextMinor(version: string): string {
     return `${major}.${Number(minor) + 1}.0`;
 }
 
+/** The GitHub job the run is on, or the stage's usual job for demo runs. */
+export function jobName(run: Run): string {
+    return run.job ?? STAGES[run.stage].job;
+}
+
 /** The step the run is on within its stage's job, or "not started" while it waits for a runner. */
 export function stepName(run: Run): string {
-    return run.step ? STAGES[run.stage].steps[run.step - 1] : 'not started';
+    if (run.stepName) return run.stepName;
+    return run.step ? (STAGES[run.stage].steps[run.step - 1] ?? 'running') : 'not started';
 }
 
 /** "12s ago" style distance between the last GitHub sync and the server's clock. */
 export function syncedAgo(syncedAt: string, now: string): string {
-    return `${Math.max(0, Math.round((Date.parse(now) - Date.parse(syncedAt)) / 1000))}s ago`;
+    const seconds = Math.max(0, Math.round((Date.parse(now) - Date.parse(syncedAt)) / 1000));
+    return seconds < 60 ? `${seconds}s ago` : `${age(syncedAt, now)} ago`;
+}
+
+/** "Synced with GitHub 12s ago", or a note that the first sync hasn't finished. */
+export function syncLabel(syncedAt: string | null, now: string): string {
+    return syncedAt === null ? 'Waiting for the first GitHub sync' : `Synced with GitHub ${syncedAgo(syncedAt, now)}`;
 }
 
 export function actionsUrl(app: FleetApp): string {
-    return `https://github.com/${app.repo}/actions`;
+    return app.run?.url ?? `https://github.com/${app.repo}/actions`;
 }

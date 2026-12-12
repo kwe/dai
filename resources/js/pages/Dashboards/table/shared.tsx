@@ -71,6 +71,8 @@ export interface AppView {
     stage: Stage;
     step: number;
     stepName: string | null;
+    /** The GitHub job in flight, or the stage's usual job. */
+    jobName: string;
     /** Whether the run goes through this stage at all; a redeploy, for one, never builds. */
     runsStage: (index: number) => boolean;
     versionFrom: string;
@@ -99,7 +101,8 @@ export function viewOf(app: FleetApp, now: string): AppView {
         stageIndex,
         stage,
         step,
-        stepName: step > 0 ? (stage.steps[step - 1] ?? null) : null,
+        jobName: run?.job ?? stage.job,
+        stepName: run?.stepName ?? (step > 0 ? (stage.steps[step - 1] ?? null) : null),
         runsStage: (index) => !run || (index >= run.firstStage && (index !== APPROVAL_STAGE || run.requiresApproval)),
         versionFrom: run?.fromVersion ?? app.version,
         versionTo: run?.toVersion ?? '',

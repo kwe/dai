@@ -1,8 +1,10 @@
+use laravel::cache;
 use laravel::inertia::{self, Page};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::github;
 use crate::models::{App, Run, RunKind, RunStatus};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -23,8 +25,16 @@ pub async fn show(session: Session) -> laravel::Result<Page> {
     render(design).await
 }
 
+/// Live mode shows the repositories synced from GitHub; otherwise the seeded demo fleet...
 pub async fn render(design: Design) -> laravel::Result<Page> {
+    let live = github::is_live();
+    let source = if live {
+        App::github_id.is_not_null()
+    } else {
+        App::github_id.is_null()
+    };
     let apps = App::query()
+        .filter(source)
         .with(App::active_run)
         .with_max(App::runs, Run::number)
         .order_by(App::name)
@@ -34,14 +44,42 @@ pub async fn render(design: Design) -> laravel::Result<Page> {
     Ok(inertia::render(
         design.component(),
         DashboardProps {
-            organization: "olympus-corp",
+            organization: organization(live, &apps),
             now: laravel::now().into(),
-            synced_at: laravel::now().minus(12.seconds()).into(),
+            synced_at: synced_at(live).await?,
             apps: apps.iter().map(FleetApp::from).collect(),
             design,
             designs: DesignOption::all(),
         },
     ))
+}
+
+fn organization(live: bool, apps: &[App]) -> String {
+    if !live {
+        return "olympus-corp".to_owned();
+    }
+
+    let mut owners: Vec<&str> = apps
+        .iter()
+        .filter_map(|app| app.repo.split_once('/'))
+        .map(|(owner, _)| owner)
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+
+    if owners.is_empty() {
+        "github".to_owned()
+    } else {
+        owners.join(", ")
+    }
+}
+
+async fn synced_at(live: bool) -> laravel::Result<Option<Timestamp>> {
+    if !live {
+        return Ok(Some(laravel::now().minus(12.seconds()).into()));
+    }
+
+    cache::get(github::SYNCED_AT_KEY).await
 }
 
 impl Design {
@@ -58,9 +96,9 @@ impl Design {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DashboardProps {
-    organization: &'static str,
+    organization: String,
     now: Timestamp,
-    synced_at: Timestamp,
+    synced_at: Option<Timestamp>,
     apps: Vec<FleetApp>,
     design: Design,
     designs: [DesignOption; 4],
@@ -129,6 +167,9 @@ struct FleetRun {
     reason: String,
     note: String,
     started_at: Timestamp,
+    url: Option<String>,
+    job: Option<String>,
+    step_name: Option<String>,
 }
 
 impl From<&App> for FleetApp {
@@ -162,6 +203,9 @@ impl From<&Run> for FleetRun {
             reason: run.reason.clone(),
             note: run.note.clone(),
             started_at: run.started_at,
+            url: run.url.clone(),
+            job: run.job.clone(),
+            step_name: run.step_name.clone(),
         }
     }
 }
