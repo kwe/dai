@@ -67,7 +67,6 @@ async fn sync_repository(installation_id: i64, token: &str, repository: &Reposit
 async fn sync_app(installation_id: i64, token: &str, repository: &Repository) -> laravel::Result<App> {
     let environment = &github::config().production_environment;
     let deployment = github::latest_deployment(token, &repository.full_name, environment).await?;
-    let release = github::latest_release(token, &repository.full_name).await?;
 
     let existing = App::first_where(App::github_id.eq(repository.id)).await?;
     let known = existing.as_ref().filter(|app| !app.sha.is_empty());
@@ -78,8 +77,8 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
         (None, Some(app)) => app.sha.clone(),
         (None, None) => String::new(),
     };
-    let version = match &release {
-        Some(release) => release.tag_name.clone(),
+    let version = match github::matching_release(token, &repository.full_name, &sha).await? {
+        Some(tag) => tag,
         None if !sha.is_empty() => github::short_sha(&sha).to_owned(),
         None => "unreleased".to_owned(),
     };
@@ -87,7 +86,6 @@ async fn sync_app(installation_id: i64, token: &str, repository: &Repository) ->
         .as_ref()
         .map(|deployment| deployment.created_at)
         .or(known.map(|app| app.deployed_at))
-        .or_else(|| release.as_ref().and_then(|release| release.published_at))
         .or(repository.pushed_at)
         .unwrap_or_else(|| laravel::now().into());
 
@@ -178,7 +176,11 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
             update!(run {
                 finished_at: None::<Timestamp>,
                 requires_approval: run.requires_approval || progress.status == RunStatus::Approval,
-                to_version: github::short_sha(&workflow_run.head_sha),
+                to_version: if run.kind == RunKind::Redeploy {
+                    run.to_version.clone()
+                } else {
+                    github::short_sha(&workflow_run.head_sha).to_owned()
+                },
                 number: workflow_run.run_number,
                 status: progress.status,
                 stage: progress.stage,

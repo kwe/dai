@@ -91,7 +91,6 @@ pub struct Deployment {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Release {
     pub tag_name: String,
-    pub published_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -253,41 +252,77 @@ pub async fn latest_deployment(token: &str, repo: &str, environment: &str) -> la
     Ok(None)
 }
 
-pub async fn latest_release(token: &str, repo: &str) -> laravel::Result<Option<Release>> {
-    get(token, &format!("/repos/{repo}/releases/latest")).await
+pub async fn matching_release(token: &str, repo: &str, sha: &str) -> laravel::Result<Option<String>> {
+    #[derive(Deserialize)]
+    struct Commit {
+        sha: String,
+    }
+    if sha.is_empty() {
+        return Ok(None);
+    }
+    let Some(release) = get::<Release>(token, &format!("/repos/{repo}/releases/latest")).await? else {
+        return Ok(None);
+    };
+    let tag = urlencode(&format!("refs/tags/{}", release.tag_name));
+    let commit = get::<Commit>(token, &format!("/repos/{repo}/commits/{tag}")).await?;
+    Ok(commit.filter(|c| c.sha == sha).map(|_| release.tag_name))
 }
 
-/// Starts a workflow, sending the run's options as inputs when the workflow declares them. GitHub names the new run only where it supports `return_run_details`...
+pub async fn file(token: &str, repo: &str, path: &str, git_ref: &str) -> laravel::Result<Option<Vec<u8>>> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    #[derive(Deserialize)]
+    struct File {
+        content: String,
+        encoding: String,
+    }
+    let path = format!("/repos/{repo}/contents/{path}?ref={}", urlencode(git_ref));
+    let Some(file) = get::<File>(token, &path).await? else {
+        return Ok(None);
+    };
+    if file.encoding != "base64" || file.content.len() > 512 * 1024 {
+        return Err(laravel::Error::msg("Expected a small GitHub configuration file"));
+    }
+    Ok(Some(STANDARD.decode(file.content.replace('\n', ""))?))
+}
+
+fn check_inputs(yaml: &[u8], inputs: &Value) -> laravel::Result<()> {
+    let definition: Value = serde_yaml_ng::from_slice(yaml)?;
+    let declared = definition["on"]["workflow_dispatch"]["inputs"]
+        .as_object()
+        .ok_or_else(|| laravel::Error::msg("Missing workflow_dispatch inputs"))?;
+    for (key, value) in inputs.as_object().expect("dispatch inputs are an object") {
+        let spec = declared
+            .get(key)
+            .ok_or_else(|| laravel::Error::msg(format!("Missing input {key}")))?;
+        if let Some(choices) = spec["options"].as_array()
+            && !choices.contains(value)
+        {
+            return Err(laravel::Error::msg(format!("Unsupported choice for {key}")));
+        }
+    }
+    for (key, spec) in declared {
+        if spec["required"] == true && spec.get("default").is_none() && inputs.get(key).is_none() {
+            return Err(laravel::Error::msg(format!("Missing value for {key}")));
+        }
+    }
+    Ok(())
+}
+
 pub async fn dispatch(
     token: &str,
     repo: &str,
     workflow: &str,
     git_ref: &str,
-    mut inputs: Value,
+    inputs: Value,
 ) -> laravel::Result<Option<Dispatched>> {
-    let path = format!("/repos/{repo}/actions/workflows/{}/dispatches", urlencode(workflow));
+    let workflow = urlencode(workflow);
+    let yaml = file(token, repo, &format!(".github/workflows/{workflow}"), git_ref)
+        .await?
+        .ok_or_else(|| laravel::Error::msg("Workflow not found"))?;
+    check_inputs(&yaml, &inputs)?;
+    let path = format!("/repos/{repo}/actions/workflows/{workflow}/dispatches");
     let body = json!({ "ref": git_ref, "inputs": inputs, "return_run_details": true });
-    let response = api(token).post(&path).json(&body).send().await;
-
-    let response = match response {
-        Err(client::Error::Status(response)) if response.status() == 422 => {
-            let unexpected = unexpected_inputs(&response.text());
-
-            if unexpected.is_empty() {
-                return Err(client::Error::Status(response).into());
-            }
-
-            if let Some(inputs) = inputs.as_object_mut() {
-                inputs.retain(|name, _| !unexpected.contains(name));
-            }
-
-            api(token)
-                .post(&path)
-                .json(json!({ "ref": git_ref, "inputs": inputs, "return_run_details": true }))
-                .await?
-        }
-        response => response?,
-    };
+    let response = api(token).post(&path).json(&body).await?;
 
     if response.status() == 204 {
         return Ok(None);
@@ -482,19 +517,6 @@ fn fingerprint(token: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     token.hash(&mut hasher);
     hasher.finish()
-}
-
-/// The input names in GitHub's `Unexpected inputs provided: ["kind", "target"]` refusal...
-fn unexpected_inputs(body: &str) -> Vec<String> {
-    let message: Value = serde_json::from_str(body).unwrap_or_default();
-    let Some(list) = message["message"]
-        .as_str()
-        .and_then(|message| message.split_once("Unexpected inputs provided:"))
-    else {
-        return Vec::new();
-    };
-
-    serde_json::from_str(list.1.trim()).unwrap_or_default()
 }
 
 fn urlencode(value: &str) -> String {

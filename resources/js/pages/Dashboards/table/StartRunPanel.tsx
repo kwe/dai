@@ -67,21 +67,34 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
     const set = (changes: Partial<RunOptions>) => onOptionsChange({ ...options, ...changes });
 
     const versionAfter = (view: AppView): string =>
-        kind === 'patch' ? nextPatch(view.versionFrom) : (chosenRef?.version ?? view.versionFrom);
+        kind === 'patch'
+            ? live
+                ? 'workflow decides'
+                : nextPatch(view.versionFrom)
+            : (chosenRef?.version ?? view.versionFrom);
 
     const start = () => {
         const first = runnable[0];
         if (!first) return;
+        if (
+            blocked &&
+            subject &&
+            !window.confirm(
+                `Start a replacement for ${subject.app.repo} and cancel run #${subject.runNumber} once GitHub accepts it?`,
+            )
+        )
+            return;
 
         router.post(
             '/runs',
             {
                 app_ids: runnable.map((view) => view.app.id),
-                replace_in_flight: !multi,
+                replace_in_flight: blocked,
+                replace_run_id: blocked ? subject?.app.run?.id : null,
                 kind,
                 target: kind === 'redeploy' ? 'production' : target,
                 git_ref: chosenRef?.gitRef ?? null,
-                auto_retry: options.autoRetry,
+                auto_retry: !live && options.autoRetry,
                 auto_merge: options.autoMerge,
                 requires_approval: options.requiresApproval,
             },
@@ -143,7 +156,8 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
             {subject && blocked && (
                 <div role="status" style={notice('#F2C14E', '#1C1A12')}>
                     Run #{subject.runNumber} is in flight at {subject.jobName}
-                    {subject.stepName ? ` › ${subject.stepName}` : ''}. Starting a new run cancels it first.
+                    {subject.stepName ? ` › ${subject.stepName}` : ''}. The previous run is cancelled only after
+                    dispatch succeeds.
                 </div>
             )}
 
@@ -179,7 +193,7 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                         checked={kind === 'redeploy'}
                         onChange={() => set({ kind: 'redeploy' })}
                         label="Redeploy current"
-                        hint="Roll out the image that is in production again"
+                        hint="Use the verified production commit again"
                     />
                 </div>
             </fieldset>
@@ -254,12 +268,14 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
             <fieldset style={fieldset}>
                 <legend style={legend}>What the agent may do</legend>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <Permission
-                        checked={options.autoRetry}
-                        onChange={() => set({ autoRetry: !options.autoRetry })}
-                        label="Retry failed jobs"
-                        hint="Up to 3 times, then it stops and tells you"
-                    />
+                    {!live && (
+                        <Permission
+                            checked={options.autoRetry}
+                            onChange={() => set({ autoRetry: !options.autoRetry })}
+                            label="Retry failed jobs"
+                            hint="Up to 3 times, then it stops and tells you"
+                        />
+                    )}
                     <Permission
                         checked={options.autoMerge}
                         onChange={() => set({ autoMerge: !options.autoMerge })}
@@ -280,13 +296,13 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
                 <div style={{ fontFamily: MONO, fontSize: 12, color: '#C9D1DB' }}>
                     {subject
                         ? `${subject.app.repo} · ref ${chosenRef?.gitRef ?? subject.app.defaultBranch} · started by you`
-                        : `On ${runnable.length} repos · ref main · started by you`}
+                        : `On ${runnable.length} repos · default branches · started by you`}
                 </div>
-                <DispatchPlan plan={plan} />
+                {!live && <DispatchPlan plan={plan} />}
                 {subject ? (
                     <div style={{ fontFamily: MONO, fontSize: 14 }}>
                         {subject.versionFrom} → {versionAfter(subject)}
-                        {kind === 'redeploy' ? ' (same image)' : ''}
+                        {kind === 'redeploy' ? ' (production commit)' : ''}
                     </div>
                 ) : (
                     <ul
@@ -355,11 +371,7 @@ function deployRefs(view: AppView, live: boolean): DeployRef[] {
         gitRef: view.versionFrom,
     };
 
-    if (live) {
-        const isTag = view.versionFrom !== 'unreleased' && view.versionFrom !== sha;
-        return isTag ? [head, current] : [head];
-    }
-
+    if (live) return [{ label: branch, hint: 'Latest branch head', version: branch, gitRef: branch }];
     const latest = nextMinor(view.versionFrom);
     return [{ label: latest, hint: 'latest tag', version: latest, gitRef: latest }, head, current];
 }
@@ -379,7 +391,7 @@ function dispatchPlan(kind: RunKind, target: RunTarget, requiresApproval: boolea
 }
 
 function goLabel(multi: boolean, runnable: number, blocked: boolean): string {
-    if (!multi) return blocked ? 'Cancel run and start' : 'Start run';
+    if (!multi) return blocked ? 'Start replacement' : 'Start run';
     if (runnable === 0) return 'Nothing to start';
     return `Start ${runnable} ${runnable === 1 ? 'run' : 'runs'}`;
 }

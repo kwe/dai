@@ -47,6 +47,13 @@ fn workflow_run(id: i64, status: &str, conclusion: Option<&str>) -> serde_json::
     })
 }
 
+fn workflow() -> serde_json::Value {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    json!({"encoding": "base64","content": STANDARD.encode(
+        "on:\n  workflow_dispatch:\n    inputs:\n      kind: {}\n      target: {}\n      auto_merge: {}\n      requires_approval: {}\n      deployment_sha: {}"
+    )})
+}
+
 fn github_with_runs(runs: serde_json::Value) -> client::HttpFake {
     client::fake()
         .with(
@@ -82,6 +89,10 @@ fn github_with_runs(runs: serde_json::Value) -> client::HttpFake {
                 { "id": 3, "sha": "0000000aa1b2c3d4e5f60718293a4b5c6d7e8f90", "created_at": "2026-12-12T09:00:00Z" },
                 { "id": 2, "sha": "ec48c90aa1b2c3d4e5f60718293a4b5c6d7e8f90", "created_at": "2026-12-11T09:00:00Z" },
             ]),
+        )
+        .with(
+            "/repos/kwe/dai/commits/*",
+            json!({"sha":"ec48c90aa1b2c3d4e5f60718293a4b5c6d7e8f90"}),
         )
         .with(
             "/repos/kwe/dai/releases/latest",
@@ -230,6 +241,7 @@ async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> l
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
         )
+        .with("/contents/.github/workflows/*", workflow())
         .with(
             "/repos/kwe/dai/actions/workflows/patch.yml/dispatches",
             json!({
@@ -275,42 +287,37 @@ async fn starting_a_run_dispatches_the_workflow_on_github(app: Application) -> l
 }
 
 #[laravel::test(app = live)]
-async fn inputs_a_workflow_does_not_declare_are_left_out(app: Application) -> laravel::Result<()> {
+async fn missing_approval_input_preserves_the_existing_run(app: Application) -> laravel::Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     let user = watcher().await?;
     let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
+    let running = create!(Run::factory() { app: &dai, github_run_id: 9001 }).await?;
     let github = client::fake()
-        .with("api.github.com/app/installations/7/access_tokens", json!({ "token": "ghs_test" }))
         .with(
-            "/repos/kwe/dai/actions/workflows/deploy.yml/dispatches",
-            client::sequence()
-                .push(client::response().status(422).json(json!({ "message": "Unexpected inputs provided: [\"kind\"]" })))
-                .push(json!({ "workflow_run_id": 9100, "run_url": "", "html_url": "https://github.com/kwe/dai/actions/runs/9100" })),
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
         )
-        .with("/repos/kwe/dai/actions/runs/9100", workflow_run(9100, "queued", None))
+        .with(
+            "/contents/.github/workflows/*",
+            json!({"encoding":"base64","content": STANDARD.encode(
+              "on: {workflow_dispatch: {inputs: {kind: {}, target: {}, auto_merge: {}}}}"
+            )}),
+        )
         .prevent_stray_requests();
 
     app.post("/runs")
         .acting_as(&user)
         .json(json!({
-            "app_ids": [dai.id],
-            "replace_in_flight": true,
-            "kind": "deploy",
-            "target": "staging",
-            "git_ref": "main",
-            "auto_retry": true,
-            "auto_merge": false,
-            "requires_approval": true,
+            "app_ids":[dai.id],"replace_in_flight":true,"replace_run_id":running.id,
+            "kind":"deploy","target":"staging","git_ref":"main","auto_retry":false,
+            "auto_merge":false,"requires_approval":true
         }))
         .await
         .assert_redirect();
-
-    github.assert_sent(|request| {
-        let inputs = &request.data()["inputs"];
-        request.url().ends_with("/dispatches") && inputs.get("kind").is_none() && inputs["target"] == "staging"
-    });
-    app.assert_database_has("runs", json!({ "app_id": dai.id, "github_run_id": 9100 }))
+    github.assert_sent(|request| request.url().contains("/contents/"));
+    github.assert_not_sent(|request| request.url().ends_with("/dispatches") || request.url().ends_with("/cancel"));
+    app.assert_database_has("runs", json!({"id":running.id,"status":"running"}))
         .await;
-
     Ok(())
 }
 
@@ -323,6 +330,7 @@ async fn a_refused_dispatch_tells_the_person_why(app: Application) -> laravel::R
             "api.github.com/app/installations/7/access_tokens",
             json!({ "token": "ghs_test" }),
         )
+        .with("/contents/.github/workflows/*", workflow())
         .with(
             "/dispatches",
             client::response().status(404).json(json!({ "message": "Not Found" })),
@@ -347,7 +355,7 @@ async fn a_refused_dispatch_tells_the_person_why(app: Application) -> laravel::R
     response.assert_redirect();
     response.assert_session_has(
         "status",
-        "GitHub didn't start a run for dai. Check that the workflow exists and has a workflow_dispatch trigger.",
+        "Could not confirm dispatch for dai. Check GitHub runs, workflow inputs and production revision before retrying.",
     );
     assert_eq!(Run::query().count().await?, 0);
 
@@ -361,7 +369,10 @@ async fn replacing_a_run_cancels_it_on_github(app: Application) -> laravel::Resu
     let running = create!(Run::factory() { app: &dai, github_run_id: 9001, status: RunStatus::Running }).await?;
     let github = client::fake()
         .with("api.github.com/app/installations/7/access_tokens", json!({ "token": "ghs_test" }))
+        .with("/repos/kwe/dai/deployments?*",json!([{"id":2,"sha":dai.sha,"created_at":"2026-12-11T09:00:00Z"}]))
+        .with("/repos/kwe/dai/deployments/2/statuses?*",json!([{"state":"success"}]))
         .with("/repos/kwe/dai/actions/runs/9001/cancel", client::response().status(202))
+        .with("/contents/.github/workflows/*", workflow())
         .with(
             "/dispatches",
             json!({ "workflow_run_id": 9100, "run_url": "", "html_url": "https://github.com/kwe/dai/actions/runs/9100" }),
@@ -375,6 +386,7 @@ async fn replacing_a_run_cancels_it_on_github(app: Application) -> laravel::Resu
             "app_ids": [dai.id],
             "replace_in_flight": true,
             "kind": "redeploy",
+            "replace_run_id": running.id,
             "target": "production",
             "git_ref": null,
             "auto_retry": true,
@@ -387,6 +399,7 @@ async fn replacing_a_run_cancels_it_on_github(app: Application) -> laravel::Resu
     github.assert_sent(|request| {
         request.method() == Method::POST && request.url().ends_with("/actions/runs/9001/cancel")
     });
+    github.assert_sent(|r| r.url().ends_with("/dispatches") && r.data()["inputs"]["deployment_sha"] == dai.sha);
     app.assert_database_has("runs", json!({ "id": running.id, "status": "cancelled" }))
         .await;
 
@@ -601,5 +614,15 @@ async fn a_patch_waiting_for_a_reviewer_shows_at_the_approval_gate(app: Applicat
     )
     .await;
 
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_new_release_does_not_change_production(_app: Application) -> laravel::Result<()> {
+    let _github = client::fake()
+        .with("/repos/kwe/dai/releases/latest", json!({"tag_name":"v2"}))
+        .with("/repos/kwe/dai/commits/*", json!({"sha":"new"}))
+        .prevent_stray_requests();
+    assert_eq!(app::github::matching_release("token", "kwe/dai", "old").await?, None);
     Ok(())
 }

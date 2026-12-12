@@ -93,7 +93,7 @@ Keep the app installable **only on your account**: anyone who installs a public 
 
 ## How GitHub maps onto the dashboard
 
-- **Apps** are the installation's repositories (archived ones are skipped). What's live is the newest *successful* deployment to `GITHUB_PRODUCTION_ENVIRONMENT`; the version shown is the latest release's tag, or that deployment's short SHA.
+- **Apps** are the installation's repositories (archived ones are skipped). What's live is the newest *successful* deployment to `GITHUB_PRODUCTION_ENVIRONMENT`; the version shown is the latest release tag only when it resolves to that deployment's SHA. Otherwise Dai shows the deployed short SHA.
 - A repository GitHub won't answer for (a missing permission, an outage) is skipped and keeps its last known state; the rest of the sync carries on.
 - **The run in flight** is the newest workflow run that hasn't finished. If none is running and the newest run on the default branch failed, that failure stays on the board until a later run passes.
 - **Kind**: runs of a workflow whose file name contains `patch`, or started by Dependabot or Renovate, are patches; `redeploy` in the file name means a redeploy; everything else is a deploy.
@@ -101,7 +101,7 @@ Keep the app installable **only on your account**: anyone who installs a public 
 
 ## Starting runs
 
-**Start a run** dispatches `GITHUB_PATCH_WORKFLOW` for a patch and `GITHUB_DEPLOY_WORKFLOW` for a deploy or redeploy, on the ref you chose (the default branch when you leave it empty). The workflow needs a `workflow_dispatch` trigger. Dai sends the run's options as inputs when the workflow declares them, and dispatches without inputs when it doesn't:
+**Start a run** dispatches `GITHUB_PATCH_WORKFLOW` for a patch and `GITHUB_DEPLOY_WORKFLOW` for a deploy or redeploy, on the ref you chose (the default branch when you leave it empty). The workflow needs a `workflow_dispatch` trigger. Dai checks the workflow file at the selected ref before dispatch. Declare all four standard inputs. Dai refuses incompatible workflows and never retries by dropping options. For redeploys also declare the optional string input shown below.
 
 ```yaml
 on:
@@ -117,9 +117,14 @@ on:
         type: boolean
       requires_approval:
         type: boolean
+      deployment_sha:
+        type: string
+        required: false
 ```
 
-Starting a run for a single app that already has one in flight cancels that run on GitHub first.
+The deploy workflow must honour the requested target and approval policy. Protect production using GitHub environments. For a redeploy, use the supplied full `deployment_sha` to look up the immutable artifact from that deployment, and fail if it is absent. The workflow definition runs on the default branch. Its branch head is **not** the revision to deploy.
+
+Replacing an active run requires confirmation of that specific run. Dai submits the new workflow before requesting cancellation of the old one. Configure GitHub concurrency groups to avoid overlapping deployments. If GitHub cannot confirm a dispatch, check the Actions tab before retrying.
 
 ## Development
 
