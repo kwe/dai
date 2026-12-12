@@ -27,6 +27,8 @@ export interface Run {
 }
 
 export interface FleetApp {
+    github: boolean;
+    canRun: boolean;
     id: number;
     name: string;
     repo: string;

@@ -22,7 +22,7 @@ const META: Record<AppStatus, { label: string; stat: string; color: string; acti
     approval: { label: 'Needs approval', stat: 'need approval', color: '#FFC53D', action: 'Approve production deploy' },
     running: { label: 'Running', stat: 'running', color: '#7CC4FF', action: 'Cancel run' },
     queued: { label: 'Queued', stat: 'queued', color: '#A6ADB8', action: 'Cancel run' },
-    live: { label: 'Live', stat: 'live', color: '#C6F24E', action: 'Start a run' },
+    live: { label: 'Idle', stat: 'live', color: '#C6F24E', action: 'Start a run' },
 };
 
 // Ring radius and the angle of its first dot, per stage, as percentages / degrees of the square map.
@@ -94,7 +94,7 @@ export default function Orbit({ organization, now, syncedAt, apps, design, desig
 
     return (
         <>
-            <Head title="Argus, orbit view" />
+            <Head title="Dai, orbit view" />
             <style>{CSS}</style>
 
             <div
@@ -123,7 +123,7 @@ export default function Orbit({ organization, now, syncedAt, apps, design, desig
                             <circle cx="14" cy="14" r="7" stroke="#C6F24E" strokeWidth="1.5" />
                             <circle cx="14" cy="14" r="2.5" fill="#C6F24E" />
                         </svg>
-                        <span style={{ fontSize: 18, fontWeight: 700, letterSpacing: '.02em' }}>Argus</span>
+                        <span style={{ fontSize: 18, fontWeight: 700, letterSpacing: '.02em' }}>Dai</span>
                         <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>{organization}</span>
                     </div>
                     <span style={{ flex: '1 1 20px' }} />
@@ -424,7 +424,6 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
     // A live app has finished its pipeline, so it reads as resting on the last stage's final step.
     const stageIndex = run?.stage ?? LAST_STAGE;
     const stage = STAGES[stageIndex];
-    const step = run?.step ?? 0;
 
     return (
         <section
@@ -464,53 +463,12 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                     {run ? `${run.fromVersion} → ${run.toVersion}` : app.version}
                 </span>
             </div>
-            <div
-                style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    padding: 16,
-                    borderRadius: 18,
-                    background: '#07080B',
-                }}
-            >
-                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                    <span style={{ fontFamily: MONO, fontSize: 14 }}>
-                        {run
-                            ? `${jobName(run)} › ${stepName(run)}`
-                            : `${stage.job} › ${stage.steps[stage.steps.length - 1]}`}
-                    </span>
-                    <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
-                        {step ? `step ${step} of ${stage.steps.length}` : run ? 'queued' : 'live'}
-                    </span>
-                </div>
-                <div style={{ display: 'flex', gap: 4 }} aria-hidden="true">
-                    {stage.steps.map((name, index) => (
-                        <span
-                            key={name}
-                            style={{
-                                flex: 1,
-                                height: 8,
-                                borderRadius: 999,
-                                background: index + 1 < step ? '#5B6270' : index + 1 === step ? color : '#23262F',
-                            }}
-                        />
-                    ))}
-                </div>
-                <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
-                    {stage.workflow} · stage {stageIndex + 1} of {STAGES.length}, {stage.label}
-                </span>
-            </div>
+            <p>{run ? [stage.label, jobName(run), stepName(run)].join(' · ') : 'No active run'}</p>
             <p style={{ margin: 0, fontSize: 16, lineHeight: 1.45, color: '#E4E6EA' }}>
-                <span style={{ color: '#C6F24E' }}>Agent:</span>{' '}
-                {run?.note ?? 'Idle. Watching for patches and new releases'}
+                <span style={{ color: '#C6F24E' }}>Agent:</span> {run?.note ?? 'No active workflow'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {run ? (
-                    <button type="button" style={primaryAction}>
-                        {action}
-                    </button>
-                ) : (
+                {!run && app.canRun && (
                     <Link
                         href={`${designUrl('table')}?panel=start&app=${app.id}`}
                         style={{

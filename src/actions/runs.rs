@@ -52,7 +52,7 @@ pub async fn start(app: &App, options: &RunOptions) -> laravel::Result<Option<Ru
         stage: Run::first_stage(options.kind, options.requires_approval),
         step: 0,
         from_version: &app.version,
-        reason: "Started by hand from Argus",
+        reason: "Started by hand from Dai",
         note: "Started by you just now. Waiting for a runner",
         auto_retry: options.auto_retry,
         auto_merge: options.auto_merge,

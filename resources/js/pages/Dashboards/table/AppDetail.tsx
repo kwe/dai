@@ -1,16 +1,7 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
-import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
 import type { AppView } from './shared';
-
-const PRIMARY_ACTION: Record<AppStatus, string> = {
-    failed: 'Retry failed job',
-    approval: 'Approve production deploy',
-    running: 'Cancel run',
-    queued: 'Cancel run',
-    live: 'Redeploy current version',
-};
 
 const PASSED = '#5BD6A0';
 const PENDING = '#8A94A3';
@@ -35,52 +26,41 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                     {app.repo} · {app.sha}
                 </div>
                 <div style={{ fontFamily: MONO, fontSize: 14 }}>
-                    {live ? `${view.versionFrom} in production` : `${view.versionFrom} → ${view.versionTo}`}
+                    {!app.sha
+                        ? 'No verified production deployment'
+                        : live
+                          ? `${view.versionFrom} in production`
+                          : `${view.versionFrom} → ${view.versionTo}`}
                 </div>
                 <div style={{ color: '#C9D1DB' }}>{view.reason}</div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <h3 style={sectionHeading}>Pipeline, run #{view.runNumber}</h3>
-                <PipelineJobs view={view} />
-            </div>
-
-            {!live && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <h3 style={sectionHeading}>Steps in {view.jobName}</h3>
-                    <JobSteps view={view} />
-                </div>
+            {app.github ? (
+                <section>
+                    <h3 style={sectionHeading}>GitHub Actions</h3>
+                    {app.run && (
+                        <p>
+                            #{app.run.number} · {app.run.job ?? 'Job pending'} {app.run.stepName}
+                        </p>
+                    )}
+                    <p>{view.note}</p>
+                </section>
+            ) : (
+                <>
+                    <PipelineJobs view={view} />
+                    {!live && <JobSteps view={view} />}
+                    {activityLog(view).map((line, i) => (
+                        <div key={i}>{line.text}</div>
+                    ))}
+                </>
             )}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <h3 style={sectionHeading}>Agent activity</h3>
-                <ol
-                    style={{
-                        margin: 0,
-                        padding: '0 0 0 14px',
-                        listStyle: 'none',
-                        borderLeft: '1px solid #2B333E',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 10,
-                    }}
-                >
-                    {activityLog(view).map((line, index) => (
-                        <li key={index} style={{ color: line.current ? '#E6EAF0' : '#9AA4B2' }}>
-                            {line.text}
-                        </li>
-                    ))}
-                </ol>
-            </div>
-
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                    type="button"
-                    onClick={live ? onRedeploy : undefined}
-                    style={{ ...primaryButton, flex: '1 1 100%' }}
-                >
-                    {PRIMARY_ACTION[view.status]}
-                </button>
+                {live && app.canRun && app.sha && (
+                    <button type="button" onClick={onRedeploy} style={primaryButton}>
+                        Redeploy current version
+                    </button>
+                )}
                 <a
                     href={actionsUrl(app)}
                     target="_blank"
@@ -100,13 +80,17 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                         fontWeight: 500,
                     }}
                 >
-                    Open run on GitHub
+                    {view.status === 'approval'
+                        ? 'Review on GitHub'
+                        : view.status === 'failed'
+                          ? 'Inspect or retry on GitHub'
+                          : live
+                            ? 'View Actions on GitHub'
+                            : 'View or cancel on GitHub'}
                 </a>
-                <button type="button" style={{ ...secondaryButton, flex: '1 1 140px' }}>
-                    Pause agent here
-                </button>
                 <button
                     type="button"
+                    disabled={!app.canRun}
                     onClick={onStartRun}
                     style={{
                         ...secondaryButton,
@@ -116,7 +100,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                         fontWeight: 600,
                     }}
                 >
-                    Start a new run
+                    {app.canRun ? 'Start a new run' : 'Read-only access'}
                 </button>
             </div>
         </div>

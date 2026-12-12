@@ -42,7 +42,17 @@ pub async fn render(design: Design, user: Option<&User>) -> laravel::Result<Page
             organization: organization(live, &apps),
             now: laravel::now().into(),
             synced_at: synced_at(live).await?,
-            apps: apps.iter().map(FleetApp::from).collect(),
+            apps: apps
+                .iter()
+                .map(|app| {
+                    let mut view = FleetApp::from(app);
+                    view.can_run = !live
+                        || app
+                            .github_id
+                            .is_some_and(|id| user.is_some_and(|u| u.writable_repositories().contains(&id)));
+                    view
+                })
+                .collect(),
             design,
             designs: DesignOption::all(),
         },
@@ -136,6 +146,8 @@ impl DesignOption {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FleetApp {
+    github: bool,
+    can_run: bool,
     id: i64,
     name: String,
     repo: String,
@@ -171,6 +183,8 @@ struct FleetRun {
 impl From<&App> for FleetApp {
     fn from(app: &App) -> Self {
         FleetApp {
+            github: app.is_on_github(),
+            can_run: false,
             id: app.id,
             name: app.name.clone(),
             repo: app.repo.clone(),

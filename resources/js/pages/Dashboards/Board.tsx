@@ -15,7 +15,7 @@ const META: Record<AppStatus, { label: string; legend: string; color: string }> 
     approval: { label: 'Waiting', legend: 'waiting for approval', color: '#F2C14E' },
     running: { label: 'Running', legend: 'running', color: '#6CB2FF' },
     queued: { label: 'Queued', legend: 'queued', color: '#A7B0BD' },
-    live: { label: 'Live', legend: 'live', color: '#5BD6A0' },
+    live: { label: 'Idle', legend: 'live', color: '#5BD6A0' },
 };
 
 const MONO = "'JetBrains Mono', monospace";
@@ -45,7 +45,7 @@ export default function Board({ organization, now, syncedAt, apps, design, desig
 
     return (
         <>
-            <Head title="Argus deployments, stage board" />
+            <Head title="Dai deployments, stage board" />
             <style>{CSS}</style>
 
             <div
@@ -79,7 +79,7 @@ export default function Board({ organization, now, syncedAt, apps, design, desig
                             />
                             <circle cx="13" cy="13" r="3.6" fill="#F2C14E" />
                         </svg>
-                        <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '.01em' }}>Argus</span>
+                        <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: '.01em' }}>Dai</span>
                         <span style={{ fontFamily: MONO, fontSize: 12, color: '#9AA4B2' }}>{organization}</span>
                     </div>
                     <nav aria-label="Views" style={{ display: 'flex', gap: 4 }}>
@@ -195,9 +195,7 @@ function StageColumn({ stage, apps, now }: { stage: Stage; apps: InFlightApp[]; 
                     <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>{stage.label}</h2>
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#9AA4B2' }}>{apps.length}</span>
                 </div>
-                <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
-                    {stage.workflow} / {stage.job}
-                </span>
+                <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>Workflow runs</span>
             </div>
             {apps.map((app) => (
                 <RunCard key={app.id} app={app} stage={stage} now={now} />
@@ -234,21 +232,22 @@ function RunCard({ app, stage, now }: { app: InFlightApp; stage: Stage; now: str
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <span style={{ fontFamily: MONO, fontSize: 12 }}>{stepName(run)}</span>
                 <div style={{ display: 'flex', gap: 3 }} aria-hidden="true">
-                    {stage.steps.map((step, index) => (
-                        <span
-                            key={step}
-                            style={{
-                                flex: 1,
-                                height: 5,
-                                borderRadius: 2,
-                                background:
-                                    index + 1 < run.step ? '#5B6675' : index + 1 === run.step ? color : '#232A33',
-                            }}
-                        />
-                    ))}
+                    {!app.github &&
+                        stage.steps.map((step, index) => (
+                            <span
+                                key={step}
+                                style={{
+                                    flex: 1,
+                                    height: 5,
+                                    borderRadius: 2,
+                                    background:
+                                        index + 1 < run.step ? '#5B6675' : index + 1 === run.step ? color : '#232A33',
+                                }}
+                            />
+                        ))}
                 </div>
                 <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
-                    {progress} · #{run.number} · {age(run.startedAt, now)}
+                    {app.github ? (run.job ?? 'Job pending') : progress} · #{run.number} · {age(run.startedAt, now)}
                 </span>
             </div>
             <p style={{ margin: 0, fontSize: 12, color: '#C9D1DB' }}>{run.note}</p>
@@ -260,7 +259,7 @@ function LiveApps({ apps }: { apps: FleetApp[] }) {
     return (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-                <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Live, nothing in flight</h2>
+                <h2 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Idle, nothing in flight</h2>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#9AA4B2' }}>{apps.length}</span>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 8 }}>

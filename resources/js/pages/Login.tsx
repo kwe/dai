@@ -12,7 +12,7 @@ export default function Login() {
                 <section className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#15181E] p-8 shadow-[0_24px_64px_rgba(0,0,0,0.45)]">
                     <div className="mb-6 flex items-center gap-2">
                         <span className="inline-block size-2.5 rounded-full bg-[#4ADE80]" aria-hidden="true" />
-                        <span className="text-[15px] font-semibold tracking-[0.02em]">Argus</span>
+                        <span className="text-[15px] font-semibold tracking-[0.02em]">Dai</span>
                     </div>
                     <h1 className="m-0 text-[22px] font-semibold">Sign in to see your deployments</h1>
                     <p className="mt-2 mb-6 text-[14px] leading-relaxed text-[#9AA4B2]">
