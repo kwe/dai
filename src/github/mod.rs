@@ -1,4 +1,9 @@
+pub mod pipeline;
 mod sync;
+
+fn failed_conclusion(status: &str) -> bool {
+    matches!(status, "failure" | "timed_out" | "startup_failure")
+}
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -61,6 +66,7 @@ pub struct WorkflowRun {
     pub path: Option<String>,
     pub html_url: String,
     pub run_started_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub actor: Option<Account>,
 }
@@ -249,6 +255,35 @@ pub async fn latest_deployment(token: &str, repo: &str, environment: &str) -> la
         }
     }
 
+    Ok(None)
+}
+
+/// Only revisions older than the current deployment, including superseded successes.
+pub async fn previous_deployment(token: &str, repo: &str, env: &str, current: &str) -> laravel::Result<Option<String>> {
+    let path = format!(
+        "/repos/{repo}/deployments?per_page=10&page=1&environment={}",
+        urlencode(env)
+    );
+    let deployments: Vec<Deployment> = get(token, &path).await?.unwrap_or_default();
+    let mut seen = false;
+    for deployment in deployments {
+        if deployment.sha == current {
+            seen = true;
+            continue;
+        }
+        if !seen {
+            continue;
+        }
+        let path = format!("/repos/{repo}/deployments/{}/statuses?per_page=10", deployment.id);
+        let statuses: Vec<Value> = get(token, &path).await?.unwrap_or_default();
+        if statuses
+            .iter()
+            .find(|s| s["state"] != "inactive")
+            .is_some_and(|s| s["state"] == "success")
+        {
+            return Ok(Some(deployment.sha));
+        }
+    }
     Ok(None)
 }
 

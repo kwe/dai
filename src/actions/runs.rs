@@ -7,6 +7,7 @@ use crate::github;
 use crate::models::{App, Run, RunKind, RunStatus, RunTarget};
 
 pub struct RunOptions {
+    pub rollback_sha: Option<String>,
     pub kind: RunKind,
     pub target: RunTarget,
     pub git_ref: Option<String>,
@@ -95,9 +96,19 @@ async fn dispatch(
     git_ref: &str,
 ) -> laravel::Result<Option<Dispatched>> {
     let config = github::config();
+    let token = github::installation_token(installation_id).await?;
+    let spec = github::pipeline::Pipeline::load(&token, &app.repo, app.branch()).await?;
+    if spec.production.requires_approval && options.target() == RunTarget::Production && !options.requires_approval {
+        return Err(laravel::Error::msg("This repository requires approval"));
+    }
     let workflow = match options.kind {
-        RunKind::Patch => &config.patch_workflow,
-        RunKind::Deploy | RunKind::Redeploy => &config.deploy_workflow,
+        RunKind::Patch => spec.workflows.patch.as_ref().unwrap_or(&config.patch_workflow),
+        RunKind::Redeploy if options.rollback_sha.is_some() => spec
+            .workflows
+            .rollback
+            .as_ref()
+            .ok_or_else(|| laravel::Error::msg("Rollback disabled"))?,
+        _ => spec.workflows.deploy.as_ref().unwrap_or(&config.deploy_workflow),
     };
     // Workflow inputs arrive as strings in a workflow, so send them that way...
     let mut inputs = json!({
@@ -107,13 +118,20 @@ async fn dispatch(
         "requires_approval": options.requires_approval.to_string(),
     });
 
-    let token = github::installation_token(installation_id).await?;
     if options.kind == RunKind::Redeploy {
         let deployment = github::latest_deployment(&token, &app.repo, &config.production_environment)
             .await?
             .filter(|d| d.sha == app.sha && d.sha.len() == 40 && d.sha.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or_else(|| laravel::Error::msg("Production revision unknown or changed"))?;
-        inputs["deployment_sha"] = json!(deployment.sha);
+        let sha = if let Some(expected) = &options.rollback_sha {
+            github::previous_deployment(&token, &app.repo, &config.production_environment, &deployment.sha)
+                .await?
+                .filter(|s| s == expected && s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| laravel::Error::msg("Rollback target changed"))?
+        } else {
+            deployment.sha
+        };
+        inputs["deployment_sha"] = json!(sha);
     }
     let Some(dispatched) = github::dispatch(&token, &app.repo, workflow, git_ref, inputs).await? else {
         return Ok(None);
@@ -147,7 +165,11 @@ impl RunOptions {
                 format!("{git_ref}@{}", github::short_sha(&app.sha))
             }
             RunKind::Deploy => git_ref.to_owned(),
-            RunKind::Redeploy => app.version.clone(),
+            RunKind::Redeploy => self
+                .rollback_sha
+                .as_deref()
+                .map(|s| github::short_sha(s).to_owned())
+                .unwrap_or_else(|| app.version.clone()),
         }
     }
 }

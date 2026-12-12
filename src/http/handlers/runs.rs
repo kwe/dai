@@ -9,6 +9,7 @@ use crate::models::{App, RunKind, RunStatus, RunTarget, User};
 pub struct StartRuns {
     #[validate(bail, required, max_items(100), each(exists(App::id)))]
     pub app_ids: Vec<i64>,
+    pub rollback_sha: Option<String>,
     pub replace_in_flight: bool,
     pub replace_run_id: Option<i64>,
     pub kind: RunKind,
@@ -28,6 +29,15 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
         .with(App::active_run)
         .get()
         .await?;
+    if input.rollback_sha.is_some()
+        && (input.app_ids.len() != 1
+            || input.kind != RunKind::Redeploy
+            || !input.requires_approval
+            || input.auto_merge
+            || input.replace_in_flight)
+    {
+        return Ok(Redirect::back().with("status", "Invalid rollback request."));
+    }
     let replace_in_flight = input.replace_in_flight && input.app_ids.len() == 1;
     let expected = input.replace_run_id;
     let options = RunOptions::from(input);
@@ -85,6 +95,7 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
 impl From<StartRuns> for RunOptions {
     fn from(input: StartRuns) -> Self {
         RunOptions {
+            rollback_sha: input.rollback_sha,
             kind: input.kind,
             target: input.target,
             git_ref: input.git_ref,

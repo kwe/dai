@@ -135,3 +135,26 @@ Replacing an active run requires confirmation of that specific run. Dai submits 
 ## License
 
 MIT
+
+## Repository settings and deployment history
+
+Run `laravel migrate` before updating the scheduler. Optionally add `.github/dai.yml` on a managed repository's default branch. Omitted fields keep the global workflow names and automatic job classification.
+
+```yaml
+name: Payments
+workflows:
+  patch: patch.yml
+  deploy: deploy.yml
+  rollback: rollback.yml
+environments: [development, staging, production]
+production:
+  requires_approval: true
+  health_url: https://example.com/health
+stages:
+  build: build-image
+  production: promote
+```
+
+Dai reads up to eight named environments plus the configured production environment. Exact job names override the stage heuristics. The Table view links differing revisions to GitHub Compare for commits and dependency file changes. Recent workflows show the last ten runs, approximate elapsed time from run start to GitHub's last update, failing jobs or steps and links to the original logs. GitHub retains the logs.
+
+Set a rollback workflow only when it accepts the redeploy inputs and deploys the supplied immutable revision. Dai proposes the previous distinct successful production revision from the latest ten deployments, including successes later marked inactive. It verifies the revision again after confirmation and requests approval. GitHub environment rules must enforce the gate. No rollback is offered without a verified candidate. The health link opens in the operator's browser.
