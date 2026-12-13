@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::github::{self, Job, WorkflowRun};
 use crate::models::{AlertSummary, DependabotUpdate};
 
-/// Reads why a failed Dependabot security update failed, from its job log, and the open alerts behind it. A rerun is read afresh; alerts are retried until the app may read them...
+/// Reads why a failed Dependabot security update failed, from its job log, and the open alerts behind it. The log is read once per attempt; alerts are read on every sync, since they get dismissed, fixed and opened, and the permission to read them may be granted later...
 pub async fn update(
     token: &str,
     repo: &str,
@@ -12,36 +12,38 @@ pub async fn update(
     known: Option<&DependabotUpdate>,
 ) -> Option<DependabotUpdate> {
     let package = security_update_package(run.display_title.as_deref()?)?;
-    let known = known.filter(|known| known.run_attempt == run.run_attempt && known.package == package);
+    let known =
+        known.filter(|known| known.log_read && known.run_attempt == run.run_attempt && known.package == package);
 
-    let (error, latest_resolvable_version, lowest_fixed_version) = match known {
+    let (log_read, error, latest_resolvable_version, lowest_fixed_version) = match known {
         Some(known) => (
+            true,
             known.error.clone(),
             known.latest_resolvable_version.clone(),
             known.lowest_fixed_version.clone(),
         ),
-        None => match failed_job_log(token, repo, jobs)
-            .await
-            .as_deref()
-            .and_then(update_error)
-        {
-            Some(error) => (
-                Some(error.kind),
-                error.latest_resolvable_version,
-                error.lowest_fixed_version,
-            ),
-            None => (None, None, None),
+        None => match failed_job_log(token, repo, jobs).await {
+            Ok(log) => match log.as_deref().and_then(update_error) {
+                Some(error) => (
+                    true,
+                    Some(error.kind),
+                    error.latest_resolvable_version,
+                    error.lowest_fixed_version,
+                ),
+                None => (true, None, None, None),
+            },
+            Err(error) => {
+                tracing::warn!(%repo, %error, "Couldn't read a Dependabot job log");
+                (false, None, None, None)
+            }
         },
     };
-
-    let alerts = match known.and_then(|known| known.alerts.clone()) {
-        Some(alerts) => Some(alerts),
-        None => open_alerts(token, repo, &package).await,
-    };
+    let alerts = open_alerts(token, repo, &package).await;
 
     Some(DependabotUpdate {
         package,
         run_attempt: run.run_attempt,
+        log_read,
         error,
         latest_resolvable_version,
         lowest_fixed_version,
@@ -71,14 +73,11 @@ pub fn note(update: &DependabotUpdate) -> Option<String> {
     }
 }
 
-async fn failed_job_log(token: &str, repo: &str, jobs: &[Job]) -> Option<String> {
-    let job = jobs.iter().find(|job| job.conclusion.as_deref() == Some("failure"))?;
-
-    github::job_log(token, repo, job.id)
-        .await
-        .inspect_err(|error| tracing::warn!(%repo, job = job.id, %error, "Couldn't read a Dependabot job log"))
-        .ok()
-        .flatten()
+async fn failed_job_log(token: &str, repo: &str, jobs: &[Job]) -> laravel::Result<Option<String>> {
+    match jobs.iter().find(|job| job.conclusion.as_deref() == Some("failure")) {
+        Some(job) => github::job_log(token, repo, job.id).await,
+        None => Ok(None),
+    }
 }
 
 async fn open_alerts(token: &str, repo: &str, package: &str) -> Option<Vec<AlertSummary>> {

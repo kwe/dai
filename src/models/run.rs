@@ -58,6 +58,9 @@ pub struct DependabotUpdate {
     pub package: String,
     /// The run attempt this was read for; a rerun gets read again.
     pub run_attempt: i64,
+    /// Whether the job log was read for this attempt; a read that failed is tried again on the next sync.
+    #[serde(default)]
+    pub log_read: bool,
     /// Dependabot's error type, like `security_update_not_possible`.
     pub error: Option<String>,
     pub latest_resolvable_version: Option<String>,

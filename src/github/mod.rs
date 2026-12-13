@@ -278,13 +278,8 @@ pub async fn dependabot_alerts(
         "/repos/{repo}/dependabot/alerts?state=open&per_page=100&package={}",
         urlencode(package)
     );
-    let response = request(token).get(path).await?;
 
-    if response.status() == 403 || response.status() == 404 {
-        return Ok(None);
-    }
-
-    Ok(Some(response.ensure_successful()?.json()?))
+    get_unless(token, &path, &[403, 404]).await
 }
 
 /// The newest deployment to the environment that succeeded; a failed or pending one isn't what's live...
@@ -500,6 +495,11 @@ pub fn short_sha(sha: &str) -> &str {
 
 /// Reads with GitHub's ETags so an unchanged resource costs nothing against the rate limit...
 async fn get<T: DeserializeOwned>(token: &str, path: &str) -> laravel::Result<Option<T>> {
+    get_unless(token, path, &[404]).await
+}
+
+/// Like `get`, with `None` for each of `absent`: a 403, for one, where the app lacks an optional permission.
+async fn get_unless<T: DeserializeOwned>(token: &str, path: &str, absent: &[u16]) -> laravel::Result<Option<T>> {
     #[derive(Deserialize, Serialize)]
     struct Cached {
         etag: String,
@@ -522,7 +522,7 @@ async fn get<T: DeserializeOwned>(token: &str, path: &str) -> laravel::Result<Op
         return Ok(Some(serde_json::from_value(cached.body)?));
     }
 
-    if response.status() == 404 {
+    if absent.contains(&response.status().as_u16()) {
         return Ok(None);
     }
 
