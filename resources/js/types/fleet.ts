@@ -24,6 +24,8 @@ export interface Run {
     /** The GitHub job and step the run is on, when it is a real workflow run. */
     job: string | null;
     stepName: string | null;
+    /** Why GitHub won't rerun this run's failed jobs, once it has said so. */
+    rerunRefusal: string | null;
 }
 
 export interface FleetApp {

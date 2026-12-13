@@ -166,6 +166,8 @@ struct FleetRun {
     url: Option<String>,
     job: Option<String>,
     step_name: Option<String>,
+    /// Why GitHub won't rerun this run's failed jobs, once it has said so.
+    rerun_refusal: Option<String>,
 }
 
 impl From<&App> for FleetApp {
@@ -203,6 +205,7 @@ impl From<&Run> for FleetRun {
             url: run.url.clone(),
             job: run.job.clone(),
             step_name: run.step_name.clone(),
+            rerun_refusal: run.rerun_refusal.clone(),
         }
     }
 }

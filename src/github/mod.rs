@@ -53,6 +53,8 @@ pub struct WorkflowRun {
     pub name: Option<String>,
     pub display_title: Option<String>,
     pub run_number: i64,
+    #[serde(default)]
+    pub run_attempt: i64,
     pub event: String,
     pub status: Option<String>,
     pub conclusion: Option<String>,
@@ -309,19 +311,60 @@ pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()>
     Ok(())
 }
 
-/// Runs a finished run's failed jobs again, and the jobs that depend on them, under the same run id. False when GitHub refused; a server error or lost response leaves it unknown...
-pub async fn rerun_failed_jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<bool> {
+pub enum Rerun {
+    Accepted,
+    /// GitHub won't rerun this attempt, with its reason.
+    Refused(String),
+    /// GitHub is rate limiting the app; worth trying again after the wait.
+    Limited(String),
+}
+
+/// Runs a finished run's failed jobs again, and the jobs that depend on them, under the same run id. A server error or lost response leaves it unknown...
+pub async fn rerun_failed_jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Rerun> {
     let response = request(token)
         .post(format!("/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"))
         .await?;
 
-    if response.client_error() {
-        return Ok(false);
+    if !response.client_error() {
+        response.ensure_successful()?;
+
+        return Ok(Rerun::Accepted);
     }
 
-    response.ensure_successful()?;
+    let body: Value = serde_json::from_str(&response.text()).unwrap_or_default();
+    let reason = format!(
+        "{} ({})",
+        body["message"].as_str().unwrap_or("no reason given"),
+        response.status()
+    );
+    let retry_after = response
+        .header("retry-after")
+        .and_then(|seconds| seconds.parse::<u64>().ok());
+    let reset_at = response
+        .header("x-ratelimit-reset")
+        .filter(|_| response.header("x-ratelimit-remaining") == Some("0"))
+        .and_then(|epoch| epoch.parse::<u64>().ok());
 
-    Ok(true)
+    if response.status() == 429 || retry_after.is_some() || reset_at.is_some() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let wait = retry_after
+            .or(reset_at.map(|reset| reset.saturating_sub(now)))
+            .unwrap_or(60);
+
+        return Ok(Rerun::Limited(format!("{reason}. Try again in {}", wait_label(wait))));
+    }
+
+    Ok(Rerun::Refused(reason))
+}
+
+fn wait_label(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        0 | 1 => "a minute".to_owned(),
+        minutes => format!("{minutes} minutes"),
+    }
 }
 
 /// A repository of the app's installations that the person behind a user token can see on GitHub.

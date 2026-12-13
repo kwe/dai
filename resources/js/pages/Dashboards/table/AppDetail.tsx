@@ -26,7 +26,8 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
     const { app, meta, live } = view;
     const { retrying, retry } = useRetry();
     const failedRun = view.status === 'failed' ? app.run : null;
-    const primaryAction = live ? onRedeploy : failedRun ? () => retry(failedRun.id) : undefined;
+    const refusal = failedRun?.rerunRefusal;
+    const primaryAction = live ? onRedeploy : refusal ? onStartRun : failedRun ? () => retry(failedRun.id) : undefined;
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -84,10 +85,12 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                     disabled={retrying !== null}
                     style={{ ...primaryButton, flex: '1 1 100%' }}
                 >
-                    {retrying !== null ? 'Rerunning…' : PRIMARY_ACTION[view.status]}
+                    {retrying !== null ? 'Rerunning…' : refusal ? 'Start a new run' : PRIMARY_ACTION[view.status]}
                 </button>
                 {failedRun && (
-                    <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>{RERUN_HELP}</p>
+                    <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>
+                        {refusal ? `GitHub won't rerun this run: ${refusal}.` : RERUN_HELP}
+                    </p>
                 )}
                 <a
                     href={actionsUrl(app)}

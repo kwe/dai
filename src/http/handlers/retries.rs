@@ -1,7 +1,7 @@
 use laravel::auth::Auth;
 use laravel::prelude::*;
 
-use crate::actions::runs;
+use crate::actions::runs::{self, Rerun};
 use crate::models::{App, Run, RunStatus, User};
 
 /// Reruns only the app's active failed run, so a stale tab can't restart a run that something newer has replaced...
@@ -30,9 +30,13 @@ pub async fn store(auth: Auth<User>, run: Run) -> laravel::Result<Redirect> {
 
     let number = run.number;
     let message = match runs::retry(&app, run).await {
-        Ok(Some(_)) => format!("Rerunning the failed jobs of run #{number} on {}.", app.name),
-        Ok(None) => format!(
-            "GitHub refused to rerun run #{number} on {}. Runs older than 30 days can't be rerun.",
+        Ok(Rerun::Queued) => format!("Rerunning the failed jobs of run #{number} on {}.", app.name),
+        Ok(Rerun::Refused(reason)) => format!(
+            "GitHub won't rerun run #{number} on {}: {reason}. Start a new run instead.",
+            app.name
+        ),
+        Ok(Rerun::Limited(reason)) => format!(
+            "GitHub is rate limiting Dai, so run #{number} on {} wasn't rerun: {reason}.",
             app.name
         ),
         Err(error) => {
