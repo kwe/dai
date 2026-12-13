@@ -120,8 +120,12 @@ export function stepsOf(run: Run): string[] {
 export function stepOf(run: Run): number {
     if (!managerOf(run) || !run.steps.length) return run.step;
 
-    const current = run.steps.findIndex((step) => step.state === 'running' || step.state === 'failed');
-    if (current >= 0) return current + 1;
+    // Matches the sync's choice of step name: a running step first, then the one that failed, then the last to pass.
+    const running = run.steps.findIndex((step) => step.state === 'running');
+    if (running >= 0) return running + 1;
+
+    const failed = run.steps.findIndex((step) => step.state === 'failed');
+    if (failed >= 0) return failed + 1;
 
     return run.steps.findLastIndex((step) => step.state === 'passed') + 1;
 }
