@@ -15,11 +15,11 @@ import {
     stepName,
     syncedAgo,
 } from '@/lib/fleet';
-import { useRetry } from '@/lib/retry';
+import { RERUN_HELP, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp } from '@/types/fleet';
 
 const META: Record<AppStatus, { label: string; stat: string; color: string; action: string }> = {
-    failed: { label: 'Failed', stat: 'failed', color: '#FF7A6B', action: 'Retry failed job' },
+    failed: { label: 'Failed', stat: 'failed', color: '#FF7A6B', action: 'Rerun all failed jobs' },
     approval: { label: 'Needs approval', stat: 'need approval', color: '#FFC53D', action: 'Approve production deploy' },
     running: { label: 'Running', stat: 'running', color: '#7CC4FF', action: 'Cancel run' },
     queued: { label: 'Queued', stat: 'queued', color: '#A6ADB8', action: 'Cancel run' },
@@ -512,10 +512,11 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                     <button
                         type="button"
                         onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
+                        title={run.status === 'failed' ? RERUN_HELP : undefined}
                         disabled={retrying !== null}
                         style={primaryAction}
                     >
-                        {retrying !== null ? 'Retrying…' : action}
+                        {retrying !== null ? 'Rerunning…' : action}
                     </button>
                 ) : (
                     <Link

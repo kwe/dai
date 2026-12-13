@@ -1,12 +1,12 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
-import { useRetry } from '@/lib/retry';
+import { RERUN_HELP, useRetry } from '@/lib/retry';
 import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
 import type { AppView } from './shared';
 
 const PRIMARY_ACTION: Record<AppStatus, string> = {
-    failed: 'Retry failed job',
+    failed: 'Rerun all failed jobs',
     approval: 'Approve production deploy',
     running: 'Cancel run',
     queued: 'Cancel run',
@@ -84,8 +84,11 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                     disabled={retrying !== null}
                     style={{ ...primaryButton, flex: '1 1 100%' }}
                 >
-                    {retrying !== null ? 'Retrying…' : PRIMARY_ACTION[view.status]}
+                    {retrying !== null ? 'Rerunning…' : PRIMARY_ACTION[view.status]}
                 </button>
+                {failedRun && (
+                    <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>{RERUN_HELP}</p>
+                )}
                 <a
                     href={actionsUrl(app)}
                     target="_blank"

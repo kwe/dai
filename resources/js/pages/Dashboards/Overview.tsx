@@ -14,7 +14,7 @@ import {
     stepName,
     syncLabel,
 } from '@/lib/fleet';
-import { useRetry } from '@/lib/retry';
+import { RERUN_HELP, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
 
 interface InFlightApp extends FleetApp {
@@ -30,7 +30,7 @@ interface StatusStyle {
 }
 
 const META: Record<AppStatus, StatusStyle> = {
-    failed: { label: 'Failed', color: '#E5503C', fg: '#A82A18', bg: '#FDECEA', action: 'Retry failed job' },
+    failed: { label: 'Failed', color: '#E5503C', fg: '#A82A18', bg: '#FDECEA', action: 'Rerun all failed jobs' },
     approval: { label: 'Needs approval', color: '#F0A81E', fg: '#7A5000', bg: '#FFF1D2', action: 'Approve deploy' },
     running: { label: 'Running', color: '#3B74F0', fg: '#1F4DB8', bg: '#E8EFFD', action: '' },
     queued: { label: 'Queued', color: '#A3A9B4', fg: '#4A505C', bg: '#EEF0F3', action: '' },
@@ -407,6 +407,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                 <button
                     type="button"
                     onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
+                    title={run.status === 'failed' ? RERUN_HELP : undefined}
                     disabled={retrying !== null}
                     style={{
                         flex: '1 1 120px',
@@ -420,7 +421,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                         fontWeight: 600,
                     }}
                 >
-                    {retrying !== null ? 'Retrying…' : action}
+                    {retrying !== null ? 'Rerunning…' : action}
                 </button>
                 <a
                     href={actionsUrl(app)}

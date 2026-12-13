@@ -176,9 +176,15 @@ async fn starting_runs_rejects_apps_that_do_not_exist(app: Application) -> larav
 }
 
 #[laravel::test]
-async fn retrying_a_failed_run_puts_it_back_in_the_queue(app: Application) -> laravel::Result<()> {
+async fn retrying_a_failed_run_queues_it_from_the_start(app: Application) -> laravel::Result<()> {
     let hephaestus = App::factory().create().await?;
-    let failed = create!(Run::factory() { app: &hephaestus, status: RunStatus::Failed }).await?;
+    let failed = create!(Run::factory() {
+        app: &hephaestus,
+        status: RunStatus::Failed,
+        step: 4,
+        step_name: "Docker build",
+    })
+    .await?;
 
     app.post(format!("/runs/{}/retries", failed.id))
         .await
@@ -186,16 +192,17 @@ async fn retrying_a_failed_run_puts_it_back_in_the_queue(app: Application) -> la
         .assert_session_has(
             "status",
             format!(
-                "Retrying the failed jobs of run #{} on {}.",
+                "Rerunning the failed jobs of run #{} on {}.",
                 failed.number, hephaestus.name
             ),
         );
 
-    app.assert_database_has(
-        "runs",
-        json!({ "id": failed.id, "status": "queued", "finished_at": null }),
-    )
-    .await;
+    app.get("/")
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.status", "queued")
+        .equals("apps.0.run.step", 0)
+        .equals("apps.0.run.stepName", serde_json::Value::Null);
 
     Ok(())
 }
