@@ -12,9 +12,11 @@ Out of the box Dai shows a seeded demo fleet of fifty apps, and anyone who can r
 cp .env.example .env
 laravel key:generate
 laravel migrate --seed
-npm install && npm run dev   # in one terminal
-laravel serve                # in another
+npm install
+npm run dev   # starts the Rust server, the queue worker and Vite together
 ```
+
+Without the `laravel` CLI, use `cargo run --` in its place (for example `cargo run -- migrate --seed`).
 
 Open http://localhost:8000.
 
@@ -53,9 +55,11 @@ Under **Where can this GitHub App be installed?**, pick **Only on this account**
 
 On the app's settings page:
 
-1. Note the **App ID**.
-2. Note the **Client ID**, then **Generate a new client secret** and copy it.
-3. Under **Private keys**, **Generate a private key**. GitHub downloads a `.pem` file. Keep it outside the repository.
+1. On **General**, note the **App ID** and the **Client ID**.
+2. In the left sidebar, open **Credentials › Client secrets**, generate a new client secret and copy it. GitHub shows it only once.
+3. Still under **Credentials**, open **Key pairs** and click **New key**. GitHub downloads a `.pem` file. Keep it outside the repository.
+
+GitHub moved secrets and private keys off the General page onto the Credentials tab in late 2026, so older guides that say to scroll down General are out of date.
 
 ### 3. Install it
 
