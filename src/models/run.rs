@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -30,6 +31,24 @@ pub enum RunTarget {
     PullRequest,
     Staging,
     Production,
+}
+
+/// Where one step of a GitHub job got to.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Passed,
+    Failed,
+    Running,
+    Pending,
+    Skipped,
+}
+
+/// A step of the GitHub job a run is on, as GitHub reported it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunStep {
+    pub name: String,
+    pub state: StepState,
 }
 
 /// The pipeline every app runs through, in order: patch, build, test, staging, approval, production.
@@ -73,6 +92,10 @@ pub struct Run {
     pub run_attempt: Option<i64>,
     /// A GitHub service that runs this workflow itself, like `dependabot`; Dai can't rerun those.
     pub managed_by: Option<String>,
+    /// The workflow file the run comes from, like `deploy.yml` or Dependabot's `dependabot-updates`.
+    pub workflow: Option<String>,
+    /// The steps of the job the run is on.
+    pub steps: Option<Json<Vec<RunStep>>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

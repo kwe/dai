@@ -1,4 +1,4 @@
-use app::models::{App, Run, RunStatus, User};
+use app::models::{App, Run, RunStatus, RunStep, StepState, User};
 use laravel::auth::social::{self, Provider};
 use laravel::db::Json;
 use laravel::http::Method;
@@ -132,10 +132,28 @@ async fn syncing_mirrors_each_repository_with_its_run_in_flight(app: Application
             "step_name": "helm upgrade",
             "to_version": "4f9e2c1",
             "reason": "Bump serde to 1.0.230",
+            "workflow": "deploy.yml",
             "finished_at": null,
         }),
     )
     .await;
+
+    let run = Run::first_where(Run::github_run_id.eq(9001_i64))
+        .await?
+        .expect("synced run");
+    assert_eq!(
+        run.steps.map(|steps| steps.to_vec()),
+        Some(vec![
+            RunStep {
+                name: "pull image".into(),
+                state: StepState::Passed
+            },
+            RunStep {
+                name: "helm upgrade".into(),
+                state: StepState::Running
+            },
+        ])
+    );
 
     Ok(())
 }
@@ -939,7 +957,10 @@ async fn a_dependabot_run_is_retried_from_dependabot(app: Application) -> larave
         .acting_as(&user)
         .await
         .assert_inertia()
-        .equals("apps.0.run.managedBy", "dependabot");
+        .equals("apps.0.run.managedBy", "dependabot")
+        .equals("apps.0.run.workflow", "dependabot-updates")
+        .equals("apps.0.run.steps.1.name", "helm upgrade")
+        .equals("apps.0.run.steps.1.state", "running");
 
     let synced = Run::first_where(Run::github_run_id.eq(9001_i64))
         .await?

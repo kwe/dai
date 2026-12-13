@@ -12,8 +12,12 @@ import {
     sortApps,
     statusOf,
     jobName,
+    managerOf,
     stepName,
+    stepOf,
+    stepsOf,
     syncedAgo,
+    workflowName,
 } from '@/lib/fleet';
 import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp } from '@/types/fleet';
@@ -425,8 +429,17 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
     // A live app has finished its pipeline, so it reads as resting on the last stage's final step.
     const stageIndex = run?.stage ?? LAST_STAGE;
     const stage = STAGES[stageIndex];
-    const step = run?.step ?? 0;
+    const step = run ? stepOf(run) : 0;
+    const steps = run ? stepsOf(run) : stage.steps;
+    const manager = run ? managerOf(run) : null;
     const { retrying, retry } = useRetry();
+    // A managed run's steps can pass after one fails (GitHub's cleanup steps), so its bar follows each step's state.
+    const segmentColor = (index: number): string => {
+        const state = manager ? run?.steps[index]?.state : undefined;
+        if (state)
+            return state === 'passed' ? '#5B6270' : state === 'failed' || state === 'running' ? color : '#23262F';
+        return index + 1 < step ? '#5B6270' : index + 1 === step ? color : '#23262F';
+    };
 
     return (
         <section
@@ -483,24 +496,26 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                             : `${stage.job} › ${stage.steps[stage.steps.length - 1]}`}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
-                        {step ? `step ${step} of ${stage.steps.length}` : run ? 'queued' : 'live'}
+                        {step ? `step ${step} of ${steps.length}` : run ? 'queued' : 'live'}
                     </span>
                 </div>
                 <div style={{ display: 'flex', gap: 4 }} aria-hidden="true">
-                    {stage.steps.map((name, index) => (
+                    {steps.map((name, index) => (
                         <span
-                            key={name}
+                            key={`${index}-${name}`}
                             style={{
                                 flex: 1,
                                 height: 8,
                                 borderRadius: 999,
-                                background: index + 1 < step ? '#5B6270' : index + 1 === step ? color : '#23262F',
+                                background: segmentColor(index),
                             }}
                         />
                     ))}
                 </div>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#9BA1AC' }}>
-                    {stage.workflow} · stage {stageIndex + 1} of {STAGES.length}, {stage.label}
+                    {run && manager
+                        ? `${workflowName(run)} · run by ${manager}, outside the pipeline`
+                        : `${run ? workflowName(run) : stage.workflow} · stage ${stageIndex + 1} of ${STAGES.length}, ${stage.label}`}
                 </span>
             </div>
             <p style={{ margin: 0, fontSize: 16, lineHeight: 1.45, color: '#E4E6EA' }}>

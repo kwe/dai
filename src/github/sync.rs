@@ -4,7 +4,9 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 
 use crate::github::{self, Job, Repository, WorkflowRun};
-use crate::models::{App, Run, RunKind, RunStatus, RunTarget, stage};
+use laravel::db::Json;
+
+use crate::models::{App, Run, RunKind, RunStatus, RunStep, RunTarget, StepState, stage};
 
 pub const SYNCED_AT_KEY: &str = "github:synced_at";
 
@@ -190,6 +192,8 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 },
                 run_attempt: workflow_run.run_attempt,
                 managed_by: managed_by(workflow_run),
+                workflow: workflow_of(workflow_run),
+                steps: Json(progress.steps.clone()),
                 to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,
@@ -232,6 +236,8 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 github_run_id: workflow_run.id,
                 run_attempt: workflow_run.run_attempt,
                 managed_by: managed_by(workflow_run),
+                workflow: workflow_of(workflow_run),
+                steps: Json(progress.steps.clone()),
                 url: &workflow_run.html_url,
                 job: progress.job,
                 step_name: progress.step_name,
@@ -284,6 +290,16 @@ fn managed_by(run: &WorkflowRun) -> Option<&'static str> {
     path.starts_with("dynamic/dependabot/").then_some("dependabot")
 }
 
+/// The workflow's file name: `deploy.yml` for `.github/workflows/deploy.yml`, `dependabot-updates` for Dependabot's.
+fn workflow_of(run: &WorkflowRun) -> Option<String> {
+    let path = run.path.as_deref()?;
+
+    path.rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
 fn kind_of(run: &WorkflowRun) -> RunKind {
     let path = run.path.as_deref().unwrap_or_default().to_lowercase();
     let branch = run.head_branch.as_deref().unwrap_or_default();
@@ -308,6 +324,7 @@ struct Progress {
     step: i16,
     job: Option<String>,
     step_name: Option<String>,
+    steps: Vec<RunStep>,
     note: String,
 }
 
@@ -344,6 +361,9 @@ impl Progress {
             step,
             job: job_name,
             step_name,
+            steps: job
+                .map(|job| job.steps.iter().map(run_step).collect())
+                .unwrap_or_default(),
             note,
         }
     }
@@ -366,6 +386,21 @@ fn current_step(job: &Job) -> Option<(i16, &github::Step)> {
         .or_else(|| job.steps.iter().rposition(|step| step.status == "completed"))?;
 
     Some((index as i16 + 1, &job.steps[index]))
+}
+
+fn run_step(step: &github::Step) -> RunStep {
+    let state = match (step.status.as_str(), step.conclusion.as_deref()) {
+        ("in_progress", _) => StepState::Running,
+        ("completed", Some("skipped")) => StepState::Skipped,
+        ("completed", conclusion) if is_failure(conclusion) || conclusion == Some("cancelled") => StepState::Failed,
+        ("completed", _) => StepState::Passed,
+        _ => StepState::Pending,
+    };
+
+    RunStep {
+        name: step.name.clone(),
+        state,
+    }
 }
 
 fn is_failure(conclusion: Option<&str>) -> bool {

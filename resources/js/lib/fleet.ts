@@ -101,6 +101,31 @@ export function jobName(run: Run): string {
     return run.job ?? STAGES[run.stage].job;
 }
 
+/** Who runs a workflow GitHub manages itself, like Dependabot's; such a run has no place in Dai's pipeline. */
+export function managerOf(run: Run): string | null {
+    return run.managedBy === 'dependabot' ? 'Dependabot' : null;
+}
+
+/** The workflow file the run comes from, or the stage's usual one for demo runs. */
+export function workflowName(run: Run): string {
+    return run.workflow ?? STAGES[run.stage].workflow;
+}
+
+/** The steps a run's job goes through: GitHub's own for a managed run, the stage's usual ones otherwise. */
+export function stepsOf(run: Run): string[] {
+    return managerOf(run) && run.steps.length ? run.steps.map((step) => step.name) : STAGES[run.stage].steps;
+}
+
+/** Which of stepsOf(run) the run is on, counted from 1; 0 before it starts. */
+export function stepOf(run: Run): number {
+    if (!managerOf(run) || !run.steps.length) return run.step;
+
+    const current = run.steps.findIndex((step) => step.state === 'running' || step.state === 'failed');
+    if (current >= 0) return current + 1;
+
+    return run.steps.findLastIndex((step) => step.state === 'passed') + 1;
+}
+
 /** The step the run is on within its stage's job, or "not started" while it waits for a runner. */
 export function stepName(run: Run): string {
     if (run.stepName) return run.stepName;

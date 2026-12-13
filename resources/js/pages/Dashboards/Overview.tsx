@@ -11,8 +11,12 @@ import {
     sortApps,
     statusOf,
     jobName,
+    managerOf,
     stepName,
+    stepOf,
+    stepsOf,
     syncLabel,
+    workflowName,
 } from '@/lib/fleet';
 import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
@@ -350,7 +354,6 @@ const needAction: CSSProperties = {
 
 function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
     const { run } = app;
-    const stage = STAGES[run.stage];
     const { label, fg, bg, action } = META[run.status];
     const { retrying, retry } = useRetry();
 
@@ -411,7 +414,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                     {jobName(run)} › {stepName(run)}
                 </span>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#4A505C' }}>
-                    {stage.workflow} · step {run.step} of {stage.steps.length} · #{run.number}
+                    {workflowName(run)} · step {stepOf(run)} of {stepsOf(run).length} · #{run.number}
                 </span>
             </div>
             <p style={{ margin: 0, flex: 1, color: '#33383F' }}>{run.note}</p>
@@ -522,6 +525,9 @@ function MotionRow({ app, now }: { app: InFlightApp; now: string }) {
     const { run } = app;
     const stage = STAGES[run.stage];
     const { label, color, fg } = META[run.status];
+    const manager = managerOf(run);
+    const steps = stepsOf(run);
+    const step = stepOf(run);
 
     return (
         <div
@@ -538,23 +544,48 @@ function MotionRow({ app, now }: { app: InFlightApp; now: string }) {
                 <span style={{ fontFamily: MANROPE, fontSize: 16, fontWeight: 700 }}>{app.name}</span>
                 <span style={{ fontFamily: MONO, fontSize: 12, color: '#4A505C' }}>→ {run.toVersion}</span>
             </div>
-            <div
-                role="img"
-                aria-label={`Stage ${run.stage + 1} of ${STAGES.length}, ${stage.label}`}
-                style={{ flex: '1 1 150px', display: 'flex', gap: 4 }}
-            >
-                {STAGES.map((each, index) => (
-                    <span
-                        key={each.label}
-                        style={{
-                            flex: 1,
-                            height: 10,
-                            borderRadius: 999,
-                            background: index < run.stage ? '#15171C' : index === run.stage ? color : '#E6E8EC',
-                        }}
-                    />
-                ))}
-            </div>
+            {manager ? (
+                <div
+                    role="img"
+                    aria-label={`${manager} job, step ${step} of ${steps.length}`}
+                    style={{ flex: '1 1 150px', display: 'flex', gap: 4 }}
+                >
+                    {run.steps.map((each, index) => (
+                        <span
+                            key={`${index}-${each.name}`}
+                            style={{
+                                flex: 1,
+                                height: 10,
+                                borderRadius: 999,
+                                background:
+                                    each.state === 'passed'
+                                        ? '#15171C'
+                                        : each.state === 'failed' || each.state === 'running'
+                                          ? color
+                                          : '#E6E8EC',
+                            }}
+                        />
+                    ))}
+                </div>
+            ) : (
+                <div
+                    role="img"
+                    aria-label={`Stage ${run.stage + 1} of ${STAGES.length}, ${stage.label}`}
+                    style={{ flex: '1 1 150px', display: 'flex', gap: 4 }}
+                >
+                    {STAGES.map((each, index) => (
+                        <span
+                            key={each.label}
+                            style={{
+                                flex: 1,
+                                height: 10,
+                                borderRadius: 999,
+                                background: index < run.stage ? '#15171C' : index === run.stage ? color : '#E6E8EC',
+                            }}
+                        />
+                    ))}
+                </div>
+            )}
             <div style={{ flex: '2 1 240px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                 <span style={{ fontFamily: MONO, fontSize: 13 }}>
                     {jobName(run)} › {stepName(run)}

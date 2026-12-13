@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
-use crate::models::{App, Run, RunKind, RunStatus, User};
+use crate::models::{App, Run, RunKind, RunStatus, RunStep, User};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -169,6 +169,8 @@ struct FleetRun {
     /// Why GitHub won't rerun this run's failed jobs, once it has said so.
     rerun_refusal: Option<String>,
     managed_by: Option<String>,
+    workflow: Option<String>,
+    steps: Vec<RunStep>,
 }
 
 impl From<&App> for FleetApp {
@@ -208,6 +210,8 @@ impl From<&Run> for FleetRun {
             step_name: run.step_name.clone(),
             rerun_refusal: run.rerun_refusal.clone(),
             managed_by: run.managed_by.clone(),
+            workflow: run.workflow.clone(),
+            steps: run.steps.as_ref().map(|steps| steps.to_vec()).unwrap_or_default(),
         }
     }
 }
