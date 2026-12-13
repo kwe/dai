@@ -71,6 +71,8 @@ pub struct Run {
     pub step_name: Option<String>,
     pub rerun_refusal: Option<String>,
     pub run_attempt: Option<i64>,
+    /// A GitHub service that runs this workflow itself, like `dependabot`; Dai can't rerun those.
+    pub managed_by: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

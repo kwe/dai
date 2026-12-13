@@ -923,3 +923,40 @@ async fn a_rate_limit_is_temporary_and_says_when_to_try_again(app: Application) 
 
     Ok(())
 }
+
+#[laravel::test(app = live)]
+async fn a_dependabot_run_is_retried_from_dependabot(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let mut run = workflow_run(9001, "completed", Some("failure"));
+    run["path"] = json!("dynamic/dependabot/dependabot-updates");
+    run["event"] = json!("dynamic");
+    run["actor"] = json!({ "login": "dependabot[bot]" });
+    let github = github_with_runs(json!({ "workflow_runs": [run] }));
+
+    app::github::sync().await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.managedBy", "dependabot");
+
+    let synced = Run::first_where(Run::github_run_id.eq(9001_i64))
+        .await?
+        .expect("synced run");
+    app.post(format!("/runs/{}/retries", synced.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "status",
+            format!(
+                "Dependabot runs run #{} on dai itself, so retry it from Dependabot's page on GitHub.",
+                synced.number
+            ),
+        );
+
+    github.assert_not_sent(|request| request.url().ends_with("/rerun-failed-jobs"));
+
+    Ok(())
+}

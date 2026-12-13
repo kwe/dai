@@ -1,5 +1,5 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
-import { RERUN_HELP, useRetry } from '@/lib/retry';
+import { DEPENDABOT_HELP, RERUN_HELP, dependabotUrl, useRetry } from '@/lib/retry';
 import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
@@ -27,6 +27,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
     const { retrying, retry } = useRetry();
     const failedRun = view.status === 'failed' ? app.run : null;
     const refusal = failedRun?.rerunRefusal;
+    const dependabot = failedRun?.managedBy === 'dependabot';
     const primaryAction = live ? onRedeploy : refusal ? onStartRun : failedRun ? () => retry(failedRun.id) : undefined;
 
     return (
@@ -79,17 +80,40 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                    type="button"
-                    onClick={primaryAction}
-                    disabled={retrying !== null}
-                    style={{ ...primaryButton, flex: '1 1 100%' }}
-                >
-                    {retrying !== null ? 'Rerunning…' : refusal ? 'Start a new run' : PRIMARY_ACTION[view.status]}
-                </button>
+                {dependabot ? (
+                    <a
+                        href={dependabotUrl(app.repo)}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{
+                            ...primaryButton,
+                            flex: '1 1 100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
+                            textDecoration: 'none',
+                        }}
+                    >
+                        Retry in Dependabot
+                    </a>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={primaryAction}
+                        disabled={retrying !== null}
+                        style={{ ...primaryButton, flex: '1 1 100%' }}
+                    >
+                        {retrying !== null ? 'Rerunning…' : refusal ? 'Start a new run' : PRIMARY_ACTION[view.status]}
+                    </button>
+                )}
                 {failedRun && (
                     <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>
-                        {refusal ? `GitHub won't rerun this run: ${refusal}.` : RERUN_HELP}
+                        {dependabot
+                            ? DEPENDABOT_HELP
+                            : refusal
+                              ? `GitHub won't rerun this run: ${refusal}.`
+                              : RERUN_HELP}
                     </p>
                 )}
                 <a

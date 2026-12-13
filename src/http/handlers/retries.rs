@@ -28,6 +28,16 @@ pub async fn store(auth: Auth<User>, run: Run) -> laravel::Result<Redirect> {
         ));
     }
 
+    if run.managed_by.as_deref() == Some("dependabot") {
+        return Ok(Redirect::back().with(
+            "status",
+            format!(
+                "Dependabot runs run #{} on {} itself, so retry it from Dependabot's page on GitHub.",
+                run.number, app.name
+            ),
+        ));
+    }
+
     let number = run.number;
     let message = match runs::retry(&app, run).await {
         Ok(Rerun::Queued) => format!("Rerunning the failed jobs of run #{number} on {}.", app.name),
