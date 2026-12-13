@@ -81,17 +81,22 @@ pub async fn cancel(app: &App, mut run: Run) -> laravel::Result<Run> {
 pub enum Rerun {
     Queued,
     Refused(String),
+    Limited(String),
 }
 
-/// Reruns a failed run's failed jobs. On GitHub the rerun keeps the run's id, so the sync follows it from here; a refusal is kept so the dashboard offers a new run instead...
+/// Reruns a failed run's failed jobs. On GitHub the rerun keeps the run's id, so the sync follows it from here; a refusal is kept for this attempt so the dashboard offers a new run instead...
 pub async fn retry(app: &App, mut run: Run) -> laravel::Result<Rerun> {
     if let (Some(installation_id), Some(run_id), true) = (app.installation_id, run.github_run_id, github::is_live()) {
         let token = github::installation_token(installation_id).await?;
 
-        if let Some(reason) = github::rerun_failed_jobs(&token, &app.repo, run_id).await? {
-            update!(run { rerun_refusal: &reason }).await?;
+        match github::rerun_failed_jobs(&token, &app.repo, run_id).await? {
+            github::Rerun::Accepted => {}
+            github::Rerun::Limited(reason) => return Ok(Rerun::Limited(reason)),
+            github::Rerun::Refused(reason) => {
+                update!(run { rerun_refusal: &reason }).await?;
 
-            return Ok(Rerun::Refused(reason));
+                return Ok(Rerun::Refused(reason));
+            }
         }
     }
 
@@ -107,6 +112,17 @@ pub async fn retry(app: &App, mut run: Run) -> laravel::Result<Rerun> {
     .await?;
 
     Ok(Rerun::Queued)
+}
+
+/// Takes a failed run off the dashboard once something has replaced it; there's nothing left to stop on GitHub...
+pub async fn retire(mut run: Run) -> laravel::Result<Run> {
+    update!(run {
+        status: RunStatus::Cancelled,
+        finished_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(run)
 }
 
 struct Dispatched {

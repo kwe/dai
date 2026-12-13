@@ -35,7 +35,14 @@ pub async fn store(auth: Auth<User>, Valid(input): Valid<StartRuns>) -> laravel:
     for app in &apps {
         let started = async {
             match app.active_run.as_ref() {
-                Some(run) if replace_in_flight || run.status == RunStatus::Failed => {
+                // A failed run has ended on GitHub; it stays the app's failure until GitHub accepts its replacement...
+                Some(run) if run.status == RunStatus::Failed => {
+                    let started = runs::start(app, &options).await?;
+                    runs::retire(run.clone()).await?;
+
+                    return Ok(started);
+                }
+                Some(run) if replace_in_flight => {
                     runs::cancel(app, run.clone()).await?;
                 }
                 Some(_) => return Ok(None),

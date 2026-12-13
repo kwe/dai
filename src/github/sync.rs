@@ -178,11 +178,17 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
             update!(run {
                 finished_at: None::<Timestamp>,
                 requires_approval: run.requires_approval || progress.status == RunStatus::Approval,
-                rerun_refusal: if progress.status == RunStatus::Failed {
+                // A refusal holds for the attempt GitHub refused; a newer attempt can be rerun again...
+                rerun_refusal: if progress.status == RunStatus::Failed
+                    && run
+                        .run_attempt
+                        .is_none_or(|attempt| attempt == workflow_run.run_attempt)
+                {
                     run.rerun_refusal.clone()
                 } else {
                     None
                 },
+                run_attempt: workflow_run.run_attempt,
                 to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,
@@ -223,6 +229,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 started_at,
                 finished_at: None::<Timestamp>,
                 github_run_id: workflow_run.id,
+                run_attempt: workflow_run.run_attempt,
                 url: &workflow_run.html_url,
                 job: progress.job,
                 step_name: progress.step_name,

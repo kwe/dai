@@ -753,3 +753,173 @@ async fn a_stale_tab_cannot_rerun_a_run_that_was_superseded(app: Application) ->
 
     Ok(())
 }
+
+fn failed_attempt(attempt: i64) -> serde_json::Value {
+    let mut run = workflow_run(9001, "completed", Some("failure"));
+    run["run_attempt"] = json!(attempt);
+
+    json!({ "workflow_runs": [run] })
+}
+
+async fn refused_run() -> laravel::Result<Run> {
+    let dai = create!(App::factory().on_github() { github_id: 101, name: "dai", repo: "kwe/dai" }).await?;
+
+    create!(Run::factory() {
+        app: &dai,
+        github_run_id: 9001,
+        run_attempt: 1,
+        status: RunStatus::Failed,
+        rerun_refusal: "Resource not accessible by integration (403 Forbidden)",
+    })
+    .await
+}
+
+#[laravel::test(app = live)]
+async fn a_refusal_holds_while_the_failed_attempt_is_unchanged(app: Application) -> laravel::Result<()> {
+    let refused = refused_run().await?;
+    let _github = github_with_runs(failed_attempt(1));
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": refused.id, "status": "failed", "rerun_refusal": "Resource not accessible by integration (403 Forbidden)" }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_newer_failed_attempt_can_be_rerun_again(app: Application) -> laravel::Result<()> {
+    let refused = refused_run().await?;
+    let _github = github_with_runs(failed_attempt(2));
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": refused.id, "status": "failed", "run_attempt": 2, "rerun_refusal": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_rejected_replacement_keeps_the_failure_on_the_dashboard(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let refused = refused_run().await?;
+    let rejected = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
+        )
+        .with("/actions/runs/9001/cancel", client::response().status(409))
+        .with(
+            "/dispatches",
+            client::response().status(404).json(json!({ "message": "Not Found" })),
+        )
+        .prevent_stray_requests();
+
+    app.post("/runs")
+        .acting_as(&user)
+        .json(json!({
+            "app_ids": [refused.app_id],
+            "replace_in_flight": true,
+            "kind": "deploy",
+            "target": "staging",
+            "git_ref": "main",
+            "auto_retry": true,
+            "auto_merge": false,
+            "requires_approval": true,
+        }))
+        .await
+        .assert_redirect();
+    drop(rejected);
+
+    let _github = github_with_runs(failed_attempt(1));
+    app::github::sync().await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.id", refused.id)
+        .equals("apps.0.run.status", "failed")
+        .equals(
+            "apps.0.run.rerunRefusal",
+            "Resource not accessible by integration (403 Forbidden)",
+        );
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_long_refusal_is_kept_in_full(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let dai = create!(App::factory().on_github() { github_id: 101, repo: "kwe/dai" }).await?;
+    let failed = create!(Run::factory() { app: &dai, github_run_id: 9001, status: RunStatus::Failed }).await?;
+    let message = "x".repeat(300);
+    let _github = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
+        )
+        .with(
+            "/actions/runs/9001/rerun-failed-jobs",
+            client::response().status(403).json(json!({ "message": message })),
+        )
+        .prevent_stray_requests();
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": failed.id, "rerun_refusal": format!("{message} (403 Forbidden)") }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_rate_limit_is_temporary_and_says_when_to_try_again(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let dai = create!(App::factory().on_github() { github_id: 101, name: "dai", repo: "kwe/dai" }).await?;
+    let failed =
+        create!(Run::factory() { app: &dai, number: 7, github_run_id: 9001, status: RunStatus::Failed }).await?;
+    let _github = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
+        )
+        .with(
+            "/actions/runs/9001/rerun-failed-jobs",
+            client::response()
+                .status(429)
+                .header("retry-after", "120")
+                .json(json!({ "message": "API rate limit exceeded" })),
+        )
+        .prevent_stray_requests();
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "status",
+            "GitHub is rate limiting Dai, so run #7 on dai wasn't rerun: API rate limit exceeded (429 Too Many Requests). Try again in 2 minutes.",
+        );
+
+    app.assert_database_has(
+        "runs",
+        json!({ "id": failed.id, "status": "failed", "rerun_refusal": null }),
+    )
+    .await;
+
+    Ok(())
+}

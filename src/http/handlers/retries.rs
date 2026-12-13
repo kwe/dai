@@ -35,6 +35,10 @@ pub async fn store(auth: Auth<User>, run: Run) -> laravel::Result<Redirect> {
             "GitHub won't rerun run #{number} on {}: {reason}. Start a new run instead.",
             app.name
         ),
+        Ok(Rerun::Limited(reason)) => format!(
+            "GitHub is rate limiting Dai, so run #{number} on {} wasn't rerun: {reason}.",
+            app.name
+        ),
         Err(error) => {
             tracing::warn!(app = %app.repo, %error, "Couldn't confirm a rerun of failed jobs");
 
