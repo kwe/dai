@@ -2,6 +2,30 @@
 
 Dai is a single pane of glass over your GitHub repositories: what is deployed where, which workflows are running, and where each patch or deploy is in its pipeline. It is a [Laravel for Rust](https://laravel.com/rust/docs) app with an Inertia, React and Tailwind front end, and its dashboard comes in four switchable designs (Table, Board, Orbit and Overview).
 
+## Screenshots
+
+All four designs, showing the demo fleet (no GitHub App configured). Switch between them from the **Design** pill in the bottom-left corner.
+
+**Table**: every app with its status, stage, current job and step, and the selected app's pipeline.
+
+![Table design](docs/screenshots/table.png)
+
+**Start a run**: pick what to run and how far it goes, for one app or several.
+
+![Start a run panel](docs/screenshots/start-run.png)
+
+**Board**: apps grouped by the stage their run is on.
+
+![Board design](docs/screenshots/board.png)
+
+**Orbit**: the fleet as rings, one per stage, with what needs you on the right.
+
+![Orbit design](docs/screenshots/orbit.png)
+
+**Overview**: a calm summary of what is on track and what is waiting on you.
+
+![Overview design](docs/screenshots/overview.png)
+
 ## Demo data or live data
 
 Out of the box Dai shows a seeded demo fleet of fifty apps, and anyone who can reach it can look around. Once you configure a GitHub App (below), Dai switches to live data: every repository the app is installed on becomes an app on the dashboard, people sign in with GitHub, and **Start a run** dispatches real workflows. The demo fleet stays in the database and comes back if you remove the GitHub settings.
