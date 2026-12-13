@@ -15,7 +15,7 @@ import {
     stepName,
     syncedAgo,
 } from '@/lib/fleet';
-import { DEPENDABOT_HELP, RERUN_HELP, dependabotUrl, useRetry } from '@/lib/retry';
+import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp } from '@/types/fleet';
 
 const META: Record<AppStatus, { label: string; stat: string; color: string; action: string }> = {
@@ -510,10 +510,10 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {run?.status === 'failed' && run.managedBy === 'dependabot' ? (
                     <a
-                        href={dependabotUrl(app.repo)}
+                        href={dependabotRetry(app.repo, run.reason).url}
                         target="_blank"
                         rel="noreferrer"
-                        title={DEPENDABOT_HELP}
+                        title={dependabotRetry(app.repo, run.reason).help}
                         style={{
                             ...primaryAction,
                             display: 'flex',

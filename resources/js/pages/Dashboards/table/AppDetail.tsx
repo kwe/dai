@@ -1,5 +1,5 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
-import { DEPENDABOT_HELP, RERUN_HELP, dependabotUrl, useRetry } from '@/lib/retry';
+import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
 import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
@@ -82,7 +82,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {dependabot ? (
                     <a
-                        href={dependabotUrl(app.repo)}
+                        href={dependabotRetry(app.repo, failedRun.reason).url}
                         target="_blank"
                         rel="noreferrer"
                         style={{
@@ -110,7 +110,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                 {failedRun && (
                     <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>
                         {dependabot
-                            ? DEPENDABOT_HELP
+                            ? dependabotRetry(app.repo, failedRun.reason).help
                             : refusal
                               ? `GitHub won't rerun this run: ${refusal}.`
                               : RERUN_HELP}
