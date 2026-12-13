@@ -26,6 +26,8 @@ export interface Run {
     stepName: string | null;
     /** Why GitHub won't rerun this run's failed jobs, once it has said so. */
     rerunRefusal: string | null;
+    /** A GitHub service that runs this workflow itself, like Dependabot; Dai can't rerun those. */
+    managedBy: 'dependabot' | null;
 }
 
 export interface FleetApp {

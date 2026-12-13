@@ -189,6 +189,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                     None
                 },
                 run_attempt: workflow_run.run_attempt,
+                managed_by: managed_by(workflow_run),
                 to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,
@@ -230,6 +231,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 finished_at: None::<Timestamp>,
                 github_run_id: workflow_run.id,
                 run_attempt: workflow_run.run_attempt,
+                managed_by: managed_by(workflow_run),
                 url: &workflow_run.html_url,
                 job: progress.job,
                 step_name: progress.step_name,
@@ -273,6 +275,13 @@ fn status_of(run: &WorkflowRun) -> RunStatus {
         (Some("completed"), _) => RunStatus::Failed,
         _ => RunStatus::Queued,
     }
+}
+
+/// GitHub runs some workflows itself, like Dependabot's update jobs, and won't let an app rerun them...
+fn managed_by(run: &WorkflowRun) -> Option<&'static str> {
+    let path = run.path.as_deref().unwrap_or_default();
+
+    path.starts_with("dynamic/dependabot/").then_some("dependabot")
 }
 
 fn kind_of(run: &WorkflowRun) -> RunKind {

@@ -14,7 +14,7 @@ import {
     stepName,
     syncLabel,
 } from '@/lib/fleet';
-import { RERUN_HELP, useRetry } from '@/lib/retry';
+import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
 
 interface InFlightApp extends FleetApp {
@@ -416,7 +416,24 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
             </div>
             <p style={{ margin: 0, flex: 1, color: '#33383F' }}>{run.note}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {run.rerunRefusal ? (
+                {run.status === 'failed' && run.managedBy === 'dependabot' ? (
+                    <a
+                        href={dependabotRetry(app.repo, run.reason).url}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={dependabotRetry(app.repo, run.reason).help}
+                        style={{
+                            ...needAction,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
+                            textDecoration: 'none',
+                        }}
+                    >
+                        Retry in Dependabot
+                    </a>
+                ) : run.rerunRefusal ? (
                     <Link
                         href={`${designUrl('table')}?panel=start&app=${app.id}`}
                         title={`GitHub won't rerun this run: ${run.rerunRefusal}.`}
