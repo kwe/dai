@@ -603,3 +603,87 @@ async fn a_patch_waiting_for_a_reviewer_shows_at_the_approval_gate(app: Applicat
 
     Ok(())
 }
+
+#[laravel::test(app = live)]
+async fn retrying_a_failed_run_reruns_its_failed_jobs_on_github(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let jac = create!(App::factory().on_github() { github_id: 101, repo: "kwe/jac-rs" }).await?;
+    let failed = create!(Run::factory() { app: &jac, github_run_id: 9001, status: RunStatus::Failed }).await?;
+    let github = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
+        )
+        .with(
+            "/repos/kwe/jac-rs/actions/runs/9001/rerun-failed-jobs",
+            client::response().status(201),
+        )
+        .prevent_stray_requests();
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    github.assert_sent(|request| {
+        request.method() == Method::POST && request.url().ends_with("/actions/runs/9001/rerun-failed-jobs")
+    });
+    app.assert_database_has(
+        "runs",
+        json!({ "id": failed.id, "status": "queued", "finished_at": null }),
+    )
+    .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_refused_retry_leaves_the_run_failed_and_says_so(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let jac = create!(App::factory().on_github() { name: "jac-rs", github_id: 101, repo: "kwe/jac-rs" }).await?;
+    let failed =
+        create!(Run::factory() { app: &jac, number: 42, github_run_id: 9001, status: RunStatus::Failed }).await?;
+    let _github = client::fake()
+        .with(
+            "api.github.com/app/installations/7/access_tokens",
+            json!({ "token": "ghs_test" }),
+        )
+        .with(
+            "/repos/kwe/jac-rs/actions/runs/9001/rerun-failed-jobs",
+            client::response().status(403),
+        )
+        .prevent_stray_requests();
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "status",
+            "GitHub didn't retry run #42 on jac-rs. Runs older than 30 days can't be retried; check the run on GitHub.",
+        );
+
+    app.assert_database_has("runs", json!({ "id": failed.id, "status": "failed" }))
+        .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn people_who_cannot_push_cannot_retry_runs(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let docs = create!(App::factory().on_github() { github_id: 102 }).await?;
+    let failed = create!(Run::factory() { app: &docs, github_run_id: 9001, status: RunStatus::Failed }).await?;
+    let github = client::fake().prevent_stray_requests();
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
+
+    github.assert_nothing_sent();
+    app.assert_database_has("runs", json!({ "id": failed.id, "status": "failed" }))
+        .await;
+
+    Ok(())
+}

@@ -1,4 +1,5 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
+import { useRetry } from '@/lib/retry';
 import type { AppStatus } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
@@ -23,6 +24,9 @@ interface Props {
 
 export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
     const { app, meta, live } = view;
+    const { retrying, retry } = useRetry();
+    const failedRun = view.status === 'failed' ? app.run : null;
+    const primaryAction = live ? onRedeploy : failedRun ? () => retry(failedRun.id) : undefined;
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -76,10 +80,11 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <button
                     type="button"
-                    onClick={live ? onRedeploy : undefined}
+                    onClick={primaryAction}
+                    disabled={retrying !== null}
                     style={{ ...primaryButton, flex: '1 1 100%' }}
                 >
-                    {PRIMARY_ACTION[view.status]}
+                    {retrying !== null ? 'Retrying…' : PRIMARY_ACTION[view.status]}
                 </button>
                 <a
                     href={actionsUrl(app)}

@@ -309,6 +309,15 @@ pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()>
     Ok(())
 }
 
+/// Runs a finished run's failed jobs again, and the jobs that depend on them, under the same run id.
+pub async fn rerun_failed_jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<()> {
+    api(token)
+        .post(format!("/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"))
+        .await?;
+
+    Ok(())
+}
+
 /// A repository of the app's installations that the person behind a user token can see on GitHub.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Accessible {

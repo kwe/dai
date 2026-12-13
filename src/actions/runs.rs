@@ -78,6 +78,23 @@ pub async fn cancel(app: &App, mut run: Run) -> laravel::Result<Run> {
     Ok(run)
 }
 
+/// Reruns a failed run's failed jobs. On GitHub the rerun keeps the run's id, so the sync follows it from here...
+pub async fn retry(app: &App, mut run: Run) -> laravel::Result<Run> {
+    if let (Some(installation_id), Some(run_id), true) = (app.installation_id, run.github_run_id, github::is_live()) {
+        let token = github::installation_token(installation_id).await?;
+        github::rerun_failed_jobs(&token, &app.repo, run_id).await?;
+    }
+
+    update!(run {
+        status: RunStatus::Queued,
+        note: "Retrying the failed jobs. Waiting for a runner",
+        finished_at: None::<Timestamp>,
+    })
+    .await?;
+
+    Ok(run)
+}
+
 struct Dispatched {
     id: i64,
     number: i64,

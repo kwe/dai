@@ -14,6 +14,7 @@ import {
     stepName,
     syncLabel,
 } from '@/lib/fleet';
+import { useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp, Run } from '@/types/fleet';
 
 interface InFlightApp extends FleetApp {
@@ -339,6 +340,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
     const { run } = app;
     const stage = STAGES[run.stage];
     const { label, fg, bg, action } = META[run.status];
+    const { retrying, retry } = useRetry();
 
     return (
         <article
@@ -404,6 +406,8 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <button
                     type="button"
+                    onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
+                    disabled={retrying !== null}
                     style={{
                         flex: '1 1 120px',
                         minHeight: 44,
@@ -416,7 +420,7 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
                         fontWeight: 600,
                     }}
                 >
-                    {action}
+                    {retrying !== null ? 'Retrying…' : action}
                 </button>
                 <a
                     href={actionsUrl(app)}

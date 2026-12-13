@@ -15,6 +15,7 @@ import {
     stepName,
     syncedAgo,
 } from '@/lib/fleet';
+import { useRetry } from '@/lib/retry';
 import type { AppStatus, DashboardProps, FleetApp } from '@/types/fleet';
 
 const META: Record<AppStatus, { label: string; stat: string; color: string; action: string }> = {
@@ -425,6 +426,7 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
     const stageIndex = run?.stage ?? LAST_STAGE;
     const stage = STAGES[stageIndex];
     const step = run?.step ?? 0;
+    const { retrying, retry } = useRetry();
 
     return (
         <section
@@ -507,8 +509,13 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {run ? (
-                    <button type="button" style={primaryAction}>
-                        {action}
+                    <button
+                        type="button"
+                        onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
+                        disabled={retrying !== null}
+                        style={primaryAction}
+                    >
+                        {retrying !== null ? 'Retrying…' : action}
                     </button>
                 ) : (
                     <Link
