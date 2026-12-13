@@ -142,8 +142,20 @@ export default function StartRunPanel({ multi, targets, options, onOptionsChange
 
             {subject && blocked && (
                 <div role="status" style={notice('#F2C14E', '#1C1A12')}>
-                    Run #{subject.runNumber} is in flight at {subject.jobName}
-                    {subject.stepName ? ` › ${subject.stepName}` : ''}. Starting a new run cancels it first.
+                    {subject.status === 'failed' ? (
+                        <>
+                            Run #{subject.runNumber} failed at {subject.jobName}
+                            {subject.stepName ? ` › ${subject.stepName}` : ''}.
+                            {subject.app.run?.rerunRefusal &&
+                                ` GitHub won't rerun it: ${subject.app.run.rerunRefusal}.`}{' '}
+                            A new run replaces it once GitHub starts the new one.
+                        </>
+                    ) : (
+                        <>
+                            Run #{subject.runNumber} is in flight at {subject.jobName}
+                            {subject.stepName ? ` › ${subject.stepName}` : ''}. Starting a new run cancels it first.
+                        </>
+                    )}
                 </div>
             )}
 
