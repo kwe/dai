@@ -12,9 +12,11 @@ Out of the box Dai shows a seeded demo fleet of fifty apps, and anyone who can r
 cp .env.example .env
 laravel key:generate
 laravel migrate --seed
-npm install && npm run dev   # in one terminal
-laravel serve                # in another
+npm install
+npm run dev   # starts the Rust server, the queue worker and Vite together
 ```
+
+Without the `laravel` CLI, use `cargo run --` in its place (for example `cargo run -- migrate --seed`).
 
 Open http://localhost:8000.
 
