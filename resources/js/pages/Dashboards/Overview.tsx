@@ -336,6 +336,18 @@ function AgentFeed({ apps, runs, now }: { apps: InFlightApp[]; runs: number; now
     );
 }
 
+const needAction: CSSProperties = {
+    flex: '1 1 120px',
+    minHeight: 44,
+    padding: '0 16px',
+    border: 0,
+    borderRadius: 999,
+    background: '#15171C',
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 600,
+};
+
 function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
     const { run } = app;
     const stage = STAGES[run.stage];
@@ -404,25 +416,32 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
             </div>
             <p style={{ margin: 0, flex: 1, color: '#33383F' }}>{run.note}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <button
-                    type="button"
-                    onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
-                    title={run.status === 'failed' ? RERUN_HELP : undefined}
-                    disabled={retrying !== null}
-                    style={{
-                        flex: '1 1 120px',
-                        minHeight: 44,
-                        padding: '0 16px',
-                        border: 0,
-                        borderRadius: 999,
-                        background: '#15171C',
-                        color: '#FFFFFF',
-                        fontSize: 14,
-                        fontWeight: 600,
-                    }}
-                >
-                    {retrying !== null ? 'Rerunning…' : action}
-                </button>
+                {run.rerunRefusal ? (
+                    <Link
+                        href={`${designUrl('table')}?panel=start&app=${app.id}`}
+                        title={`GitHub won't rerun this run: ${run.rerunRefusal}.`}
+                        style={{
+                            ...needAction,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
+                            textDecoration: 'none',
+                        }}
+                    >
+                        Start a new run
+                    </Link>
+                ) : (
+                    <button
+                        type="button"
+                        onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
+                        title={run.status === 'failed' ? RERUN_HELP : undefined}
+                        disabled={retrying !== null}
+                        style={needAction}
+                    >
+                        {retrying !== null ? 'Rerunning…' : action}
+                    </button>
+                )}
                 <a
                     href={actionsUrl(app)}
                     target="_blank"

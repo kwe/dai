@@ -309,19 +309,22 @@ pub async fn cancel(token: &str, repo: &str, run_id: i64) -> laravel::Result<()>
     Ok(())
 }
 
-/// Runs a finished run's failed jobs again, and the jobs that depend on them, under the same run id. False when GitHub refused; a server error or lost response leaves it unknown...
-pub async fn rerun_failed_jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<bool> {
+/// Runs a finished run's failed jobs again, and the jobs that depend on them, under the same run id. Gives GitHub's reason when it refuses; a server error or lost response leaves it unknown...
+pub async fn rerun_failed_jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Option<String>> {
     let response = request(token)
         .post(format!("/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"))
         .await?;
 
     if response.client_error() {
-        return Ok(false);
+        let body: Value = serde_json::from_str(&response.text()).unwrap_or_default();
+        let reason = body["message"].as_str().unwrap_or("no reason given");
+
+        return Ok(Some(format!("{reason} ({})", response.status())));
     }
 
     response.ensure_successful()?;
 
-    Ok(true)
+    Ok(None)
 }
 
 /// A repository of the app's installations that the person behind a user token can see on GitHub.

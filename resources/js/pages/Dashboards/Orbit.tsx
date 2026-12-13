@@ -508,7 +508,7 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                 {run?.note ?? 'Idle. Watching for patches and new releases'}
             </p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {run ? (
+                {run && !run.rerunRefusal ? (
                     <button
                         type="button"
                         onClick={run.status === 'failed' ? () => retry(run.id) : undefined}
@@ -521,6 +521,7 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                 ) : (
                     <Link
                         href={`${designUrl('table')}?panel=start&app=${app.id}`}
+                        title={run?.rerunRefusal ? `GitHub won't rerun this run: ${run.rerunRefusal}.` : undefined}
                         style={{
                             ...primaryAction,
                             display: 'flex',
@@ -530,7 +531,7 @@ function SelectedApp({ app, now }: { app: FleetApp; now: string }) {
                             textDecoration: 'none',
                         }}
                     >
-                        {action}
+                        {run ? 'Start a new run' : action}
                     </Link>
                 )}
                 <a

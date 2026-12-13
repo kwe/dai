@@ -638,11 +638,11 @@ async fn retrying_a_failed_run_reruns_its_failed_jobs_on_github(app: Application
 }
 
 #[laravel::test(app = live)]
-async fn a_refused_retry_leaves_the_run_failed_and_says_so(app: Application) -> laravel::Result<()> {
+async fn a_refused_rerun_says_why_and_offers_a_new_run(app: Application) -> laravel::Result<()> {
     let user = watcher().await?;
     let jac = create!(App::factory().on_github() { name: "jac-rs", github_id: 101, repo: "kwe/jac-rs" }).await?;
     let failed =
-        create!(Run::factory() { app: &jac, number: 42, github_run_id: 9001, status: RunStatus::Failed }).await?;
+        create!(Run::factory() { app: &jac, number: 2, github_run_id: 9001, status: RunStatus::Failed }).await?;
     let _github = client::fake()
         .with(
             "api.github.com/app/installations/7/access_tokens",
@@ -650,7 +650,9 @@ async fn a_refused_retry_leaves_the_run_failed_and_says_so(app: Application) -> 
         )
         .with(
             "/repos/kwe/jac-rs/actions/runs/9001/rerun-failed-jobs",
-            client::response().status(403),
+            client::response()
+                .status(403)
+                .json(json!({ "message": "Resource not accessible by integration" })),
         )
         .prevent_stray_requests();
 
@@ -660,11 +662,18 @@ async fn a_refused_retry_leaves_the_run_failed_and_says_so(app: Application) -> 
         .assert_redirect()
         .assert_session_has(
             "status",
-            "GitHub refused to rerun run #42 on jac-rs. Runs older than 30 days can't be rerun.",
+            "GitHub won't rerun run #2 on jac-rs: Resource not accessible by integration (403 Forbidden). Start a new run instead.",
         );
 
-    app.assert_database_has("runs", json!({ "id": failed.id, "status": "failed" }))
-        .await;
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.status", "failed")
+        .equals(
+            "apps.0.run.rerunRefusal",
+            "Resource not accessible by integration (403 Forbidden)",
+        );
 
     Ok(())
 }

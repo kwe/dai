@@ -178,6 +178,11 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
             update!(run {
                 finished_at: None::<Timestamp>,
                 requires_approval: run.requires_approval || progress.status == RunStatus::Approval,
+                rerun_refusal: if progress.status == RunStatus::Failed {
+                    run.rerun_refusal.clone()
+                } else {
+                    None
+                },
                 to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,

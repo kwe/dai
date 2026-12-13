@@ -69,6 +69,7 @@ pub struct Run {
     pub url: Option<String>,
     pub job: Option<String>,
     pub step_name: Option<String>,
+    pub rerun_refusal: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
