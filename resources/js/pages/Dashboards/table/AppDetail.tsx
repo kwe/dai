@@ -1,6 +1,6 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
 import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
-import type { AppStatus, StepState } from '@/types/fleet';
+import type { AppStatus, DependabotUpdate, StepState } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
 import type { AppView } from './shared';
@@ -60,6 +60,8 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                 </div>
             )}
 
+            {failedRun?.dependabot && <DependabotAlert update={failedRun.dependabot} />}
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <h3 style={sectionHeading}>Agent activity</h3>
                 <ol
@@ -84,7 +86,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {dependabot ? (
                     <a
-                        href={dependabotRetry(app.repo, failedRun.reason).url}
+                        href={dependabotRetry(app.repo, failedRun).url}
                         target="_blank"
                         rel="noreferrer"
                         style={{
@@ -112,7 +114,7 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                 {failedRun && (
                     <p style={{ flex: '1 1 100%', margin: 0, fontSize: 12, color: '#9AA4B2' }}>
                         {dependabot
-                            ? dependabotRetry(app.repo, failedRun.reason).help
+                            ? dependabotRetry(app.repo, failedRun).help
                             : refusal
                               ? `GitHub won't rerun this run: ${refusal}.`
                               : RERUN_HELP}
@@ -214,6 +216,83 @@ function ManagedJob({ view }: { view: AppView }) {
                     {view.age}
                 </span>
             </div>
+        </div>
+    );
+}
+
+const SEVERITY_COLOR: Record<string, string> = {
+    critical: '#FF8A7A',
+    high: '#FF8A7A',
+    medium: '#F2C14E',
+    low: '#A7B0BD',
+};
+
+/** The alert a failed Dependabot security update was for, and how far Dependabot could get. */
+function DependabotAlert({ update }: { update: DependabotUpdate }) {
+    const versions = [
+        update.latestResolvableVersion && ['Can reach', update.latestResolvableVersion],
+        update.lowestFixedVersion && ['Fixed in', update.lowestFixedVersion],
+    ].filter((pair): pair is string[] => Boolean(pair));
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <h3 style={sectionHeading}>
+                {update.alerts?.length === 1 ? 'Dependabot alert' : 'Dependabot alerts'} for {update.package}
+            </h3>
+            {versions.length > 0 && (
+                <div style={{ display: 'flex', gap: 16, fontFamily: MONO, fontSize: 12 }}>
+                    {versions.map(([label, version]) => (
+                        <span key={label}>
+                            <span style={{ color: '#9AA4B2' }}>{label}</span> {version}
+                        </span>
+                    ))}
+                </div>
+            )}
+            {update.alerts === null ? (
+                <p style={{ margin: 0, fontSize: 12, color: '#9AA4B2' }}>
+                    Dai can't read this repository's Dependabot alerts yet. Give the GitHub App the Dependabot alerts
+                    (read-only) permission to see them here.
+                </p>
+            ) : update.alerts.length === 0 ? (
+                <p style={{ margin: 0, fontSize: 12, color: '#9AA4B2' }}>No open alert for {update.package}.</p>
+            ) : (
+                <div style={jobList}>
+                    {update.alerts.map((alert, index) => (
+                        <a
+                            key={alert.number}
+                            href={alert.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 4,
+                                padding: '8px 12px',
+                                borderBottom: `1px solid ${index === update.alerts!.length - 1 ? 'transparent' : '#1E252E'}`,
+                                color: '#E6EAF0',
+                                textDecoration: 'none',
+                            }}
+                        >
+                            <span style={{ display: 'flex', gap: 8, alignItems: 'baseline', fontSize: 12 }}>
+                                <span
+                                    style={{
+                                        fontWeight: 600,
+                                        color: SEVERITY_COLOR[alert.severity] ?? '#A7B0BD',
+                                        textTransform: 'capitalize',
+                                    }}
+                                >
+                                    {alert.severity}
+                                </span>
+                                <span style={{ fontFamily: MONO, color: '#9AA4B2' }}>#{alert.number}</span>
+                                {alert.fixedIn && (
+                                    <span style={{ fontFamily: MONO, color: '#9AA4B2' }}>fixed in {alert.fixedIn}</span>
+                                )}
+                            </span>
+                            <span style={{ fontSize: 13 }}>{alert.summary}</span>
+                        </a>
+                    ))}
+                </div>
+            )}
         </div>
     );
 }

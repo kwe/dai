@@ -981,3 +981,207 @@ async fn a_dependabot_run_is_retried_from_dependabot(app: Application) -> larave
 
     Ok(())
 }
+
+const DEPENDABOT_LOG: &str = "\
+2026-12-09T20:31:14.7600000Z Dependabot encountered '1' error(s) during execution, please check the logs for more details.
+2026-12-09T20:31:14.7610000Z +-----------------------------------------------------------------------------+
+2026-12-09T20:31:14.7610000Z |                                   Errors                                    |
+2026-12-09T20:31:14.7610000Z +------------------------------+----------------------------------------------+
+2026-12-09T20:31:14.7610000Z | Type                         | Details                                      |
+2026-12-09T20:31:14.7610000Z +------------------------------+----------------------------------------------+
+2026-12-09T20:31:14.7610000Z | security_update_not_possible | {                                            |
+2026-12-09T20:31:14.7610000Z |                              |   \"dependency-name\": \"rsa\",                  |
+2026-12-09T20:31:14.7610000Z |                              |   \"latest-resolvable-version\": \"0.9.10\",     |
+2026-12-09T20:31:14.7610000Z |                              |   \"lowest-non-vulnerable-version\": \"0.10.0\", |
+2026-12-09T20:31:14.7610000Z |                              |   \"conflicting-dependencies\": []             |
+2026-12-09T20:31:14.7610000Z |                              | }                                            |
+2026-12-09T20:31:14.7610000Z +------------------------------+----------------------------------------------+
+2026-12-09T20:31:14.7700000Z Failure running container";
+
+/// A failed Dependabot security update for rsa, whose job log says why; GitHub sends the log by redirect.
+fn github_with_failed_security_update(alerts: impl Into<client::FakeHandler>) -> client::HttpFake {
+    github_with_failed_security_update_log(log_redirect(), alerts)
+}
+
+fn log_redirect() -> client::FakeResponse {
+    client::response()
+        .status(302)
+        .header("location", "https://logs.example.test/job-77.txt?sig=abc")
+}
+
+fn one_alert() -> client::FakeResponse {
+    client::response().json(json!([{
+        "number": 1,
+        "html_url": "https://github.com/kwe/dai/security/dependabot/1",
+        "security_advisory": {
+            "summary": "Marvin Attack: potential key recovery through timing sidechannels",
+            "severity": "medium",
+        },
+        "security_vulnerability": { "first_patched_version": { "identifier": "0.10.0" } },
+    }]))
+}
+
+fn forbidden() -> client::FakeResponse {
+    client::response()
+        .status(403)
+        .json(json!({ "message": "Resource not accessible by integration" }))
+}
+
+fn github_with_failed_security_update_log(
+    log: impl Into<client::FakeHandler>,
+    alerts: impl Into<client::FakeHandler>,
+) -> client::HttpFake {
+    let mut run = workflow_run(9002, "completed", Some("failure"));
+    run["path"] = json!("dynamic/dependabot/dependabot-updates");
+    run["event"] = json!("dynamic");
+    run["display_title"] = json!("cargo in /. for rsa - Update #1774531970");
+    run["actor"] = json!({ "login": "dependabot[bot]" });
+
+    github_with_runs(json!({ "workflow_runs": [run] }))
+        .with(
+            "/repos/kwe/dai/actions/runs/9002/jobs?*",
+            json!({ "jobs": [{ "id": 77, "name": "Dependabot", "status": "completed", "conclusion": "failure", "steps": [
+                { "name": "Set up job", "status": "completed", "conclusion": "success" },
+                { "name": "Run Dependabot", "status": "completed", "conclusion": "failure" },
+            ] }] }),
+        )
+        .with("api.github.com/repos/kwe/dai/actions/jobs/77/logs", log)
+        .with(
+            "logs.example.test/job-77.txt*",
+            client::response().body(DEPENDABOT_LOG),
+        )
+        .with("/repos/kwe/dai/dependabot/alerts?*", alerts)
+}
+
+#[laravel::test(app = live)]
+async fn a_failed_dependabot_security_update_says_why_and_shows_its_alert(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let github = github_with_failed_security_update(one_alert());
+
+    app::github::sync().await?;
+
+    app.assert_database_has(
+        "runs",
+        json!({
+            "github_run_id": 9002,
+            "note": "Dependabot can't update rsa past 0.9.10; the fix is in 0.10.0",
+        }),
+    )
+    .await;
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.dependabot.package", "rsa")
+        .equals("apps.0.run.dependabot.latestResolvableVersion", "0.9.10")
+        .equals("apps.0.run.dependabot.lowestFixedVersion", "0.10.0")
+        .equals("apps.0.run.dependabot.alerts.0.severity", "medium")
+        .equals("apps.0.run.dependabot.alerts.0.fixedIn", "0.10.0")
+        .equals(
+            "apps.0.run.dependabot.alerts.0.url",
+            "https://github.com/kwe/dai/security/dependabot/1",
+        );
+    github
+        .assert_sent(|request| request.url().contains("/dependabot/alerts?") && request.url().contains("package=rsa"));
+    github.assert_not_sent(|request| {
+        request.url().starts_with("https://logs.example.test") && request.header("authorization").is_some()
+    });
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn without_the_alerts_permission_the_reason_still_shows(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let _github = github_with_failed_security_update(forbidden());
+
+    app::github::sync().await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals(
+            "apps.0.run.note",
+            "Dependabot can't update rsa past 0.9.10; the fix is in 0.10.0",
+        )
+        .equals("apps.0.run.dependabot.alerts", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_dependabot_log_is_read_once_per_attempt(_app: Application) -> laravel::Result<()> {
+    let github = github_with_failed_security_update(client::response().json(json!([])));
+
+    app::github::sync().await?;
+    app::github::sync().await?;
+
+    let reads = github
+        .sent()
+        .into_iter()
+        .filter(|request| request.url().ends_with("/actions/jobs/77/logs"))
+        .count();
+    assert_eq!(reads, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn a_log_that_could_not_be_read_is_read_on_the_next_sync(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let _github = github_with_failed_security_update_log(
+        client::sequence()
+            .push(client::response().status(500).body("unavailable"))
+            .push(log_redirect()),
+        one_alert(),
+    );
+
+    app::github::sync().await?;
+    app::github::sync().await?;
+
+    app.get("/").acting_as(&user).await.assert_inertia().equals(
+        "apps.0.run.note",
+        "Dependabot can't update rsa past 0.9.10; the fix is in 0.10.0",
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn alerts_show_once_the_app_may_read_them(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let _github = github_with_failed_security_update(client::sequence().push(forbidden()).push(one_alert()));
+
+    app::github::sync().await?;
+    app::github::sync().await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.dependabot.alerts.0.number", 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = live)]
+async fn an_alert_that_is_no_longer_open_is_dropped(app: Application) -> laravel::Result<()> {
+    let user = watcher().await?;
+    let _github = github_with_failed_security_update(
+        client::sequence()
+            .push(one_alert())
+            .push(client::response().json(json!([]))),
+    );
+
+    app::github::sync().await?;
+    app::github::sync().await?;
+
+    app.get("/")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.dependabot.alerts", json!([]));
+
+    Ok(())
+}

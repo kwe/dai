@@ -51,6 +51,34 @@ pub struct RunStep {
     pub state: StepState,
 }
 
+/// Why Dependabot couldn't finish a security update, and the open alerts it was for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DependabotUpdate {
+    pub package: String,
+    /// The run attempt this was read for; a rerun gets read again.
+    pub run_attempt: i64,
+    /// Whether the job log was read for this attempt; a read that failed is tried again on the next sync.
+    #[serde(default)]
+    pub log_read: bool,
+    /// Dependabot's error type, like `security_update_not_possible`.
+    pub error: Option<String>,
+    pub latest_resolvable_version: Option<String>,
+    pub lowest_fixed_version: Option<String>,
+    /// `None` when the GitHub App may not read Dependabot alerts.
+    pub alerts: Option<Vec<AlertSummary>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertSummary {
+    pub number: i64,
+    pub severity: String,
+    pub summary: String,
+    pub fixed_in: Option<String>,
+    pub url: String,
+}
+
 /// The pipeline every app runs through, in order: patch, build, test, staging, approval, production.
 pub mod stage {
     pub const PATCH: i16 = 0;
@@ -96,6 +124,8 @@ pub struct Run {
     pub workflow: Option<String>,
     /// The steps of the job the run is on.
     pub steps: Option<Json<Vec<RunStep>>>,
+    /// What Dependabot said about a failed security update, for runs it manages.
+    pub dependabot: Option<Json<DependabotUpdate>>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

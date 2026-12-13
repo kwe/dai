@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::github;
-use crate::models::{App, Run, RunKind, RunStatus, RunStep, User};
+use crate::models::{App, DependabotUpdate, Run, RunKind, RunStatus, RunStep, User};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -171,6 +171,7 @@ struct FleetRun {
     managed_by: Option<String>,
     workflow: Option<String>,
     steps: Vec<RunStep>,
+    dependabot: Option<DependabotUpdate>,
 }
 
 impl From<&App> for FleetApp {
@@ -212,6 +213,7 @@ impl From<&Run> for FleetRun {
             managed_by: run.managed_by.clone(),
             workflow: run.workflow.clone(),
             steps: run.steps.as_ref().map(|steps| steps.to_vec()).unwrap_or_default(),
+            dependabot: run.dependabot.as_deref().cloned(),
         }
     }
 }

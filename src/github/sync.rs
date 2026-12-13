@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 
-use crate::github::{self, Job, Repository, WorkflowRun};
+use crate::github::{self, Job, Repository, WorkflowRun, dependabot};
 use laravel::db::Json;
 
 use crate::models::{App, Run, RunKind, RunStatus, RunStep, RunTarget, StepState, stage};
@@ -131,7 +131,7 @@ async fn sync_run(token: &str, app: &App) -> laravel::Result<()> {
 
     if let Some(workflow_run) = in_flight {
         let jobs = github::jobs(token, &app.repo, workflow_run.id).await?;
-        save_run(app, workflow_run, &jobs).await?;
+        save_run(token, app, workflow_run, &jobs).await?;
     }
 
     let stale = app
@@ -161,8 +161,20 @@ fn in_flight<'a>(runs: &'a [WorkflowRun], on_default_branch: &'a [WorkflowRun]) 
         .filter(|run| status_of(run) == RunStatus::Failed)
 }
 
-async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> laravel::Result<()> {
-    let progress = Progress::of(workflow_run, jobs);
+async fn save_run(token: &str, app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> laravel::Result<()> {
+    let mut progress = Progress::of(workflow_run, jobs);
+    let existing = Run::first_where(Run::github_run_id.eq(workflow_run.id)).await?;
+    let dependabot = match managed_by(workflow_run) {
+        Some("dependabot") if progress.status == RunStatus::Failed => {
+            let known = existing.as_ref().and_then(|run| run.dependabot.as_deref());
+            dependabot::update(token, &app.repo, workflow_run, jobs, known).await
+        }
+        _ => None,
+    };
+
+    if let Some(note) = dependabot.as_ref().and_then(dependabot::note) {
+        progress.note = note;
+    }
     let git_ref = workflow_run
         .head_branch
         .clone()
@@ -173,7 +185,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
         .unwrap_or_else(|| format!("{} on {git_ref}", workflow_run.event));
     let started_at = workflow_run.run_started_at.unwrap_or(workflow_run.created_at);
 
-    match Run::first_where(Run::github_run_id.eq(workflow_run.id)).await? {
+    match existing {
         Some(run) if run.status == RunStatus::Cancelled && run.finished_at.is_some() => {}
         Some(mut run) => {
             // A rerun keeps its id, so a run that finished earlier is in flight again...
@@ -194,6 +206,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 managed_by: managed_by(workflow_run),
                 workflow: workflow_of(workflow_run),
                 steps: Json(progress.steps.clone()),
+                dependabot: dependabot.clone().map(Json),
                 to_version: github::short_sha(&workflow_run.head_sha),
                 number: workflow_run.run_number,
                 status: progress.status,
@@ -238,6 +251,7 @@ async fn save_run(app: &App, workflow_run: &WorkflowRun, jobs: &[Job]) -> larave
                 managed_by: managed_by(workflow_run),
                 workflow: workflow_of(workflow_run),
                 steps: Json(progress.steps.clone()),
+                dependabot: dependabot.map(Json),
                 url: &workflow_run.html_url,
                 job: progress.job,
                 step_name: progress.step_name,
@@ -259,7 +273,7 @@ async fn follow(token: &str, app: &App, mut run: Run) -> laravel::Result<()> {
     let status = match &latest {
         Some(latest) if latest.status.as_deref() != Some("completed") => {
             let jobs = github::jobs(token, &app.repo, latest.id).await?;
-            return save_run(app, latest, &jobs).await;
+            return save_run(token, app, latest, &jobs).await;
         }
         Some(latest) => status_of(latest),
         None => RunStatus::Cancelled,

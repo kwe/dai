@@ -421,10 +421,10 @@ function NeedCard({ app, now }: { app: InFlightApp; now: string }) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {run.status === 'failed' && run.managedBy === 'dependabot' ? (
                     <a
-                        href={dependabotRetry(app.repo, run.reason).url}
+                        href={dependabotRetry(app.repo, run).url}
                         target="_blank"
                         rel="noreferrer"
-                        title={dependabotRetry(app.repo, run.reason).help}
+                        title={dependabotRetry(app.repo, run).help}
                         style={{
                             ...needAction,
                             display: 'flex',

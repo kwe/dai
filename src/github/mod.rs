@@ -1,3 +1,4 @@
+mod dependabot;
 mod sync;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,6 +70,8 @@ pub struct WorkflowRun {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Job {
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
     pub status: String,
     pub conclusion: Option<String>,
@@ -220,6 +223,63 @@ pub async fn jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Vec<J
     }
 
     Ok(jobs)
+}
+
+/// A job's plain-text log, which is where Dependabot writes why an update failed.
+pub async fn job_log(token: &str, repo: &str, job_id: i64) -> laravel::Result<Option<String>> {
+    let response = request(token)
+        .get(format!("/repos/{repo}/actions/jobs/{job_id}/logs"))
+        .await?;
+
+    if response.status() == 404 || response.status() == 410 {
+        return Ok(None);
+    }
+
+    // GitHub answers with a short-lived download link; it is signed, so the token stays with GitHub...
+    let response = match response.header("location").filter(|_| response.redirect()) {
+        Some(location) => client::get(location.to_owned()).await?,
+        None => response,
+    };
+
+    Ok(Some(response.ensure_successful()?.text().into_owned()))
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DependabotAlert {
+    pub number: i64,
+    pub html_url: String,
+    pub security_advisory: Advisory,
+    pub security_vulnerability: Vulnerability,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Advisory {
+    pub summary: String,
+    pub severity: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Vulnerability {
+    pub first_patched_version: Option<PatchedVersion>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PatchedVersion {
+    pub identifier: String,
+}
+
+/// The open Dependabot alerts for a package, or `None` when the app may not read alerts: that takes the "Dependabot alerts" permission, which installations grant separately.
+pub async fn dependabot_alerts(
+    token: &str,
+    repo: &str,
+    package: &str,
+) -> laravel::Result<Option<Vec<DependabotAlert>>> {
+    let path = format!(
+        "/repos/{repo}/dependabot/alerts?state=open&per_page=100&package={}",
+        urlencode(package)
+    );
+
+    get_unless(token, &path, &[403, 404]).await
 }
 
 /// The newest deployment to the environment that succeeded; a failed or pending one isn't what's live...
@@ -435,6 +495,11 @@ pub fn short_sha(sha: &str) -> &str {
 
 /// Reads with GitHub's ETags so an unchanged resource costs nothing against the rate limit...
 async fn get<T: DeserializeOwned>(token: &str, path: &str) -> laravel::Result<Option<T>> {
+    get_unless(token, path, &[404]).await
+}
+
+/// Like `get`, with `None` for each of `absent`: a 403, for one, where the app lacks an optional permission.
+async fn get_unless<T: DeserializeOwned>(token: &str, path: &str, absent: &[u16]) -> laravel::Result<Option<T>> {
     #[derive(Deserialize, Serialize)]
     struct Cached {
         etag: String,
@@ -457,7 +522,7 @@ async fn get<T: DeserializeOwned>(token: &str, path: &str) -> laravel::Result<Op
         return Ok(Some(serde_json::from_value(cached.body)?));
     }
 
-    if response.status() == 404 {
+    if absent.contains(&response.status().as_u16()) {
         return Ok(None);
     }
 
