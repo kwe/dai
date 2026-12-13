@@ -1,7 +1,7 @@
 use laravel::auth::RedirectIfAuthenticated;
 use laravel::prelude::*;
 
-use crate::http::handlers::{dashboard, designs, login, runs, social};
+use crate::http::handlers::{dashboard, designs, login, retries, runs, social};
 use crate::http::middleware::sign_in_when_live;
 
 pub fn routes(route: &mut Router) {
@@ -9,6 +9,7 @@ pub fn routes(route: &mut Router) {
         route.get("/", dashboard::show);
         route.get("/designs/{design}", designs::show);
         route.post("/runs", runs::store);
+        route.post("/runs/{run}/retries", retries::store);
         route.post("/logout", login::destroy);
     });
 

@@ -174,3 +174,50 @@ async fn starting_runs_rejects_apps_that_do_not_exist(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test]
+async fn retrying_a_failed_run_queues_it_from_the_start(app: Application) -> laravel::Result<()> {
+    let hephaestus = App::factory().create().await?;
+    let failed = create!(Run::factory() {
+        app: &hephaestus,
+        status: RunStatus::Failed,
+        step: 4,
+        step_name: "Docker build",
+    })
+    .await?;
+
+    app.post(format!("/runs/{}/retries", failed.id))
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "status",
+            format!(
+                "Rerunning the failed jobs of run #{} on {}.",
+                failed.number, hephaestus.name
+            ),
+        );
+
+    app.get("/")
+        .await
+        .assert_inertia()
+        .equals("apps.0.run.status", "queued")
+        .equals("apps.0.run.step", 0)
+        .equals("apps.0.run.stepName", serde_json::Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_a_failed_run_can_be_retried(app: Application) -> laravel::Result<()> {
+    let atlas = App::factory().create().await?;
+    let running = create!(Run::factory() { app: &atlas, status: RunStatus::Running }).await?;
+
+    app.post(format!("/runs/{}/retries", running.id))
+        .await
+        .assert_redirect();
+
+    app.assert_database_has("runs", json!({ "id": running.id, "status": "running" }))
+        .await;
+
+    Ok(())
+}
