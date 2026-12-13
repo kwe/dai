@@ -4,6 +4,14 @@ export type RunKind = 'patch' | 'deploy' | 'redeploy';
 export type RunTarget = 'pull_request' | 'staging' | 'production';
 export type DesignId = 'table' | 'board' | 'orbit' | 'overview';
 
+export type StepState = 'passed' | 'failed' | 'running' | 'pending' | 'skipped';
+
+/** A step of the GitHub job a run is on, as GitHub reported it. */
+export interface RunStep {
+    name: string;
+    state: StepState;
+}
+
 export interface Run {
     id: number;
     number: number;
@@ -28,6 +36,10 @@ export interface Run {
     rerunRefusal: string | null;
     /** A GitHub service that runs this workflow itself, like Dependabot; Dai can't rerun those. */
     managedBy: 'dependabot' | null;
+    /** The workflow file the run comes from, like deploy.yml or Dependabot's dependabot-updates. */
+    workflow: string | null;
+    /** The steps of the job the run is on; empty for demo runs and runs that haven't started a job. */
+    steps: RunStep[];
 }
 
 export interface FleetApp {

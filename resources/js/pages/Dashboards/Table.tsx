@@ -4,7 +4,7 @@ import type { CSSProperties } from 'react';
 
 import DesignSwitcher, { designUrl } from '@/components/DesignSwitcher';
 import { countByStatus, sortApps, STAGES, syncLabel } from '@/lib/fleet';
-import type { AppStatus, DashboardProps } from '@/types/fleet';
+import type { AppStatus, DashboardProps, StepState } from '@/types/fleet';
 
 import AppDetail from './table/AppDetail';
 import { MONO, primaryButton, secondaryButton, STATUS_META, StatusPill, viewOf } from './table/shared';
@@ -443,7 +443,7 @@ interface AppRowProps {
 
 function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
     const { app, meta, live, stage } = view;
-    const progress = view.step > 0 ? `step ${view.step} of ${stage.steps.length}` : 'queued';
+    const progress = view.step > 0 ? `step ${view.step} of ${view.steps.length}` : 'queued';
 
     return (
         <tr style={{ background: selected ? '#1A212B' : 'transparent' }}>
@@ -497,7 +497,7 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
             <td>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 5 }}>
                     <StageBar view={view} />
-                    <span style={{ fontSize: 12, color: '#C9D1DB' }}>{stage.label}</span>
+                    <span style={{ fontSize: 12, color: '#C9D1DB' }}>{view.manager ?? stage.label}</span>
                 </div>
             </td>
             <td>
@@ -506,7 +506,7 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
                         {live ? 'deploy-prod › verify health' : `${view.jobName} › ${view.stepName ?? 'not started'}`}
                     </span>
                     <span style={{ fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
-                        {stage.workflow} · {live ? 'passed' : progress} · #{view.runNumber}
+                        {live ? stage.workflow : view.workflow} · {live ? 'passed' : progress} · #{view.runNumber}
                     </span>
                 </div>
             </td>
@@ -525,6 +525,8 @@ function AppRow({ view, selected, checked, onSelect, onToggle }: AppRowProps) {
 }
 
 function StageBar({ view }: { view: AppView }) {
+    if (view.manager) return <StepBar view={view} />;
+
     const segmentColor = (index: number): string => {
         if (view.live) return '#2F6B55';
         if (index < view.stageIndex) return '#5B6675';
@@ -545,6 +547,29 @@ function StageBar({ view }: { view: AppView }) {
                 <span
                     key={stage.job}
                     style={{ flex: 1, height: 6, borderRadius: 2, background: segmentColor(index) }}
+                />
+            ))}
+        </div>
+    );
+}
+
+/** A managed run has no pipeline stages, so its bar shows GitHub's steps for the job instead. */
+function StepBar({ view }: { view: AppView }) {
+    const segmentColor = (state: StepState): string => {
+        if (state === 'failed' || state === 'running') return view.meta.color;
+        return state === 'passed' ? '#5B6675' : '#232A33';
+    };
+
+    return (
+        <div
+            style={{ display: 'flex', gap: 3 }}
+            role="img"
+            aria-label={`${view.manager} job, step ${view.step} of ${view.steps.length}`}
+        >
+            {view.githubSteps.map((step, index) => (
+                <span
+                    key={`${index}-${step.name}`}
+                    style={{ flex: 1, height: 6, borderRadius: 2, background: segmentColor(step.state) }}
                 />
             ))}
         </div>

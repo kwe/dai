@@ -1,8 +1,8 @@
 import type { CSSProperties } from 'react';
 
-import { age, STAGES, statusOf } from '@/lib/fleet';
+import { age, managerOf, STAGES, statusOf, stepOf, stepsOf, workflowName } from '@/lib/fleet';
 import type { Stage } from '@/lib/fleet';
-import type { AppStatus, FleetApp } from '@/types/fleet';
+import type { AppStatus, FleetApp, RunStep } from '@/types/fleet';
 
 export const MONO = "'JetBrains Mono', monospace";
 
@@ -69,6 +69,13 @@ export interface AppView {
     stageIndex: number;
     /** The stage in flight, or Production for live apps. */
     stage: Stage;
+    /** Who runs the workflow when GitHub manages it, like Dependabot; such a run has no place in the pipeline. */
+    manager: string | null;
+    workflow: string;
+    /** The steps of the job in flight, counted by step. */
+    steps: string[];
+    /** GitHub's own steps for a managed run, with where each got to. */
+    githubSteps: RunStep[];
     step: number;
     stepName: string | null;
     /** The GitHub job in flight, or the stage's usual job. */
@@ -91,7 +98,9 @@ export function viewOf(app: FleetApp, now: string): AppView {
     const lastStage = STAGES.length - 1;
     const stageIndex = run ? Math.min(Math.max(run.stage, 0), lastStage) : STAGES.length;
     const stage = STAGES[Math.min(stageIndex, lastStage)];
-    const step = run?.step ?? 0;
+    const step = run ? stepOf(run) : 0;
+    const steps = run ? stepsOf(run) : stage.steps;
+    const manager = run ? managerOf(run) : null;
 
     return {
         app,
@@ -100,9 +109,13 @@ export function viewOf(app: FleetApp, now: string): AppView {
         live: run === null,
         stageIndex,
         stage,
+        manager,
+        workflow: run ? workflowName(run) : stage.workflow,
+        steps,
+        githubSteps: manager ? (run?.steps ?? []) : [],
         step,
         jobName: run?.job ?? stage.job,
-        stepName: run?.stepName ?? (step > 0 ? (stage.steps[step - 1] ?? null) : null),
+        stepName: run?.stepName ?? (step > 0 ? (steps[step - 1] ?? null) : null),
         runsStage: (index) => !run || (index >= run.firstStage && (index !== APPROVAL_STAGE || run.requiresApproval)),
         versionFrom: run?.fromVersion ?? app.version,
         versionTo: run?.toVersion ?? '',

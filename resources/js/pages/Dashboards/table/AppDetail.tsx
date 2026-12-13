@@ -1,6 +1,6 @@
 import { STAGES, actionsUrl } from '@/lib/fleet';
 import { RERUN_HELP, dependabotRetry, useRetry } from '@/lib/retry';
-import type { AppStatus } from '@/types/fleet';
+import type { AppStatus, StepState } from '@/types/fleet';
 
 import { jobList, MONO, primaryButton, secondaryButton, sectionHeading, StatusPill } from './shared';
 import type { AppView } from './shared';
@@ -47,14 +47,16 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <h3 style={sectionHeading}>Pipeline, run #{view.runNumber}</h3>
-                <PipelineJobs view={view} />
+                <h3 style={sectionHeading}>
+                    {view.manager ? 'Job' : 'Pipeline'}, run #{view.runNumber}
+                </h3>
+                {view.manager ? <ManagedJob view={view} /> : <PipelineJobs view={view} />}
             </div>
 
             {!live && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <h3 style={sectionHeading}>Steps in {view.jobName}</h3>
-                    <JobSteps view={view} />
+                    {view.manager ? <GitHubSteps view={view} /> : <JobSteps view={view} />}
                 </div>
             )}
 
@@ -140,19 +142,21 @@ export default function AppDetail({ view, onStartRun, onRedeploy }: Props) {
                 <button type="button" style={{ ...secondaryButton, flex: '1 1 140px' }}>
                     Pause agent here
                 </button>
-                <button
-                    type="button"
-                    onClick={onStartRun}
-                    style={{
-                        ...secondaryButton,
-                        flex: '1 1 100%',
-                        border: '1px solid #6CB2FF',
-                        color: '#A5D0FF',
-                        fontWeight: 600,
-                    }}
-                >
-                    Start a new run
-                </button>
+                {!view.manager && (
+                    <button
+                        type="button"
+                        onClick={onStartRun}
+                        style={{
+                            ...secondaryButton,
+                            flex: '1 1 100%',
+                            border: '1px solid #6CB2FF',
+                            color: '#A5D0FF',
+                            fontWeight: 600,
+                        }}
+                    >
+                        Start a new run
+                    </button>
+                )}
             </div>
         </div>
     );
@@ -193,6 +197,56 @@ function PipelineJobs({ view }: { view: AppView }) {
                 );
             })}
         </div>
+    );
+}
+
+/** The one GitHub job a managed run is, in place of Dai's pipeline. */
+function ManagedJob({ view }: { view: AppView }) {
+    return (
+        <div style={jobList}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, padding: '8px 12px' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: view.meta.color, flex: 'none' }} />
+                <span style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 12 }}>
+                    {view.jobName} <span style={{ color: '#9AA4B2' }}>{view.workflow}</span>
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 500, color: view.meta.color }}>{view.meta.word}</span>
+                <span style={{ width: 52, textAlign: 'right', fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>
+                    {view.age}
+                </span>
+            </div>
+        </div>
+    );
+}
+
+const STEP_COLOR: Record<StepState, string> = {
+    passed: PASSED,
+    failed: '#FF8A7A',
+    running: '#6CB2FF',
+    pending: PENDING,
+    skipped: PENDING,
+};
+
+/** GitHub's own steps for a managed run, each as GitHub left it. */
+function GitHubSteps({ view }: { view: AppView }) {
+    return (
+        <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {view.githubSteps.map((step, index) => (
+                <li key={`${index}-${step.name}`} style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                    <span style={{ width: 18, fontFamily: MONO, fontSize: 11, color: '#9AA4B2' }}>{index + 1}</span>
+                    <span
+                        style={{
+                            flex: 1,
+                            fontFamily: MONO,
+                            fontSize: 12,
+                            color: step.state === 'pending' || step.state === 'skipped' ? '#9AA4B2' : '#E6EAF0',
+                        }}
+                    >
+                        {step.name}
+                    </span>
+                    <span style={{ fontSize: 12, fontWeight: 500, color: STEP_COLOR[step.state] }}>{step.state}</span>
+                </li>
+            ))}
+        </ol>
     );
 }
 
@@ -244,6 +298,13 @@ function activityLog(view: AppView): LogLine[] {
                 text: `Last deploy verified healthy ${view.age === 'now' ? 'just now' : `${view.age} ago`}`,
                 current: false,
             },
+            { text: view.note, current: true },
+        ];
+    }
+
+    if (view.manager) {
+        return [
+            { text: `${view.manager} started ${view.reason}`, current: false },
             { text: view.note, current: true },
         ];
     }
