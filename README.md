@@ -37,10 +37,13 @@ Repository permissions:
 
 | Permission | Access | Why |
 | --- | --- | --- |
-| Actions | Read and write | List workflow runs and jobs, start and cancel runs |
+| Actions | Read and write | List workflow runs and jobs, read job logs, start and cancel runs |
 | Contents | Read-only | Read releases |
+| Dependabot alerts | Read-only | Optional: show the alert behind a failed Dependabot security update |
 | Deployments | Read-only | Find what is live in the production environment |
 | Metadata | Read-only | Required by GitHub |
+
+Without **Dependabot alerts**, a failed Dependabot security update still says why it failed (Dai reads that from the job log), but not which alert it was for. To add the permission to an app you already made, change it under the app's **Permissions & events**, then accept it on each installation: GitHub emails the account owner, and **Settings › Applications › Installed GitHub Apps ›** your app **› Configure** shows a request to review and accept.
 
 Account permissions: **Email addresses: Read-only** (optional; without it Dai uses your GitHub noreply address).
 

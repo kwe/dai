@@ -1,3 +1,4 @@
+mod dependabot;
 mod sync;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -69,6 +70,8 @@ pub struct WorkflowRun {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Job {
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
     pub status: String,
     pub conclusion: Option<String>,
@@ -220,6 +223,68 @@ pub async fn jobs(token: &str, repo: &str, run_id: i64) -> laravel::Result<Vec<J
     }
 
     Ok(jobs)
+}
+
+/// A job's plain-text log, which is where Dependabot writes why an update failed.
+pub async fn job_log(token: &str, repo: &str, job_id: i64) -> laravel::Result<Option<String>> {
+    let response = request(token)
+        .get(format!("/repos/{repo}/actions/jobs/{job_id}/logs"))
+        .await?;
+
+    if response.status() == 404 || response.status() == 410 {
+        return Ok(None);
+    }
+
+    // GitHub answers with a short-lived download link; it is signed, so the token stays with GitHub...
+    let response = match response.header("location").filter(|_| response.redirect()) {
+        Some(location) => client::get(location.to_owned()).await?,
+        None => response,
+    };
+
+    Ok(Some(response.ensure_successful()?.text().into_owned()))
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DependabotAlert {
+    pub number: i64,
+    pub html_url: String,
+    pub security_advisory: Advisory,
+    pub security_vulnerability: Vulnerability,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Advisory {
+    pub summary: String,
+    pub severity: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Vulnerability {
+    pub first_patched_version: Option<PatchedVersion>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PatchedVersion {
+    pub identifier: String,
+}
+
+/// The open Dependabot alerts for a package, or `None` when the app may not read alerts: that takes the "Dependabot alerts" permission, which installations grant separately.
+pub async fn dependabot_alerts(
+    token: &str,
+    repo: &str,
+    package: &str,
+) -> laravel::Result<Option<Vec<DependabotAlert>>> {
+    let path = format!(
+        "/repos/{repo}/dependabot/alerts?state=open&per_page=100&package={}",
+        urlencode(package)
+    );
+    let response = request(token).get(path).await?;
+
+    if response.status() == 403 || response.status() == 404 {
+        return Ok(None);
+    }
+
+    Ok(Some(response.ensure_successful()?.json()?))
 }
 
 /// The newest deployment to the environment that succeeded; a failed or pending one isn't what's live...

@@ -12,6 +12,27 @@ export interface RunStep {
     state: StepState;
 }
 
+/** An open Dependabot alert behind a security update. */
+export interface AlertSummary {
+    number: number;
+    severity: string;
+    summary: string;
+    fixedIn: string | null;
+    url: string;
+}
+
+/** Why Dependabot couldn't finish a security update, and the open alerts it was for. */
+export interface DependabotUpdate {
+    package: string;
+    runAttempt: number;
+    /** Dependabot's error type, like security_update_not_possible. */
+    error: string | null;
+    latestResolvableVersion: string | null;
+    lowestFixedVersion: string | null;
+    /** Null when the GitHub App may not read Dependabot alerts. */
+    alerts: AlertSummary[] | null;
+}
+
 export interface Run {
     id: number;
     number: number;
@@ -40,6 +61,8 @@ export interface Run {
     workflow: string | null;
     /** The steps of the job the run is on; empty for demo runs and runs that haven't started a job. */
     steps: RunStep[];
+    /** Set for a failed Dependabot security update. */
+    dependabot: DependabotUpdate | null;
 }
 
 export interface FleetApp {
